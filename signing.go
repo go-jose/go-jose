@@ -191,7 +191,7 @@ func NewMultiSigner(sigs []SigningKey, opts *SignerOptions) (Signer, error) {
 func newVerifier(verificationKey any) (payloadVerifier, error) {
 	switch verificationKey := verificationKey.(type) {
 	case ed25519.PublicKey:
-		if len(verificationKey) == 0 {
+		if err := validateEd25519PublicKey(verificationKey); err != nil {
 			return nil, errInvalidVerificationKey
 		}
 		return &edEncrypterVerifier{
