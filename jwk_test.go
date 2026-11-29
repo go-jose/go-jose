@@ -1526,3 +1526,15 @@ func TestJWKPaddingY(t *testing.T) {
 		t.Errorf("Expected key to be invalid, but it was valid.")
 	}
 }
+
+func TestThumbprintShortEd25519PrivateKey(t *testing.T) {
+	jwk := JSONWebKey{Key: ed25519.PrivateKey([]byte{1, 2, 3})}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("Thumbprint panicked on a malformed Ed25519 private key: %v", r)
+		}
+	}()
+	if _, err := jwk.Thumbprint(crypto.SHA256); err == nil {
+		t.Fatal("Thumbprint accepted a malformed Ed25519 private key")
+	}
+}
