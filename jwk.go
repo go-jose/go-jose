@@ -469,7 +469,10 @@ func (k *JSONWebKey) Thumbprint(hash crypto.Hash) ([]byte, error) {
 	case *rsa.PrivateKey:
 		input, err = rsaThumbprintInput(key.N, key.E)
 	case ed25519.PrivateKey:
-		input, err = edThumbprintInput(ed25519.PublicKey(key[32:]))
+		if len(key) != ed25519.PrivateKeySize {
+			return nil, errors.New("go-jose/go-jose: invalid Ed25519 private key length")
+		}
+		input, err = edThumbprintInput(ed25519.PublicKey(key[ed25519.SeedSize:]))
 	case OpaqueSigner:
 		return key.Public().Thumbprint(hash)
 	default:
