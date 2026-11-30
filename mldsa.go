@@ -161,8 +161,14 @@ func mldsaRawJWK(key any) (*rawJSONWebKey, bool, error) {
 
 	switch k := key.(type) {
 	case *mldsa.PublicKey:
+		if k == nil {
+			return nil, true, ErrUnsupportedKeyType
+		}
 		pub = k
 	case *mldsa.PrivateKey:
+		if k == nil {
+			return nil, true, ErrUnsupportedKeyType
+		}
 		priv, pub = k, k.PublicKey()
 	default:
 		return nil, false, nil
@@ -302,8 +308,14 @@ func mldsaThumbprintInput(key any) (string, bool, error) {
 
 	switch k := key.(type) {
 	case *mldsa.PublicKey:
+		if k == nil {
+			return "", true, ErrUnsupportedKeyType
+		}
 		pub = k
 	case *mldsa.PrivateKey:
+		if k == nil {
+			return "", true, ErrUnsupportedKeyType
+		}
 		pub = k.PublicKey()
 	default:
 		return "", false, nil
