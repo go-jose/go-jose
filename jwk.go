@@ -507,8 +507,14 @@ func (k *JSONWebKey) Public() JSONWebKey {
 	ret := *k
 	switch key := k.Key.(type) {
 	case *ecdsa.PrivateKey:
+		if key == nil {
+			return JSONWebKey{}
+		}
 		ret.Key = key.Public()
 	case *rsa.PrivateKey:
+		if key == nil {
+			return JSONWebKey{}
+		}
 		ret.Key = key.Public()
 	case ed25519.PrivateKey:
 		ret.Key = key.Public()
