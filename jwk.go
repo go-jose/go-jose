@@ -461,15 +461,27 @@ func (k *JSONWebKey) Thumbprint(hash crypto.Hash) ([]byte, error) {
 	case ed25519.PublicKey:
 		input, err = edThumbprintInput(key)
 	case *ecdsa.PublicKey:
+		if key == nil {
+			return nil, errors.New("go-jose/go-jose: invalid ECDSA public key")
+		}
 		input, err = ecThumbprintInput(key.Curve, key.X, key.Y)
 	case *ecdsa.PrivateKey:
+		if key == nil {
+			return nil, errors.New("go-jose/go-jose: invalid ECDSA private key")
+		}
 		input, err = ecThumbprintInput(key.Curve, key.X, key.Y)
 	case *rsa.PublicKey:
+		if key == nil {
+			return nil, errors.New("go-jose/go-jose: invalid RSA public key")
+		}
 		input, err = rsaThumbprintInput(key.N, key.E)
 	case *rsa.PrivateKey:
+		if key == nil {
+			return nil, errors.New("go-jose/go-jose: invalid RSA private key")
+		}
 		input, err = rsaThumbprintInput(key.N, key.E)
 	case ed25519.PrivateKey:
-		input, err = edThumbprintInput(ed25519.PublicKey(key[32:]))
+		input, err = edThumbprintInput(ed25519.PublicKey(key[ed25519.SeedSize:]))
 	case OpaqueSigner:
 		return key.Public().Thumbprint(hash)
 	default:
