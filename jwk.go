@@ -529,19 +529,19 @@ func (k *JSONWebKey) Valid() bool {
 	}
 	switch key := k.Key.(type) {
 	case *ecdsa.PublicKey:
-		if key.Curve == nil || key.X == nil || key.Y == nil {
+		if key == nil || key.Curve == nil || key.X == nil || key.Y == nil {
 			return false
 		}
 	case *ecdsa.PrivateKey:
-		if key.Curve == nil || key.X == nil || key.Y == nil || key.D == nil {
+		if key == nil || key.Curve == nil || key.X == nil || key.Y == nil || key.D == nil {
 			return false
 		}
 	case *rsa.PublicKey:
-		if key.N == nil || key.E == 0 {
+		if key == nil || key.N == nil || key.E == 0 {
 			return false
 		}
 	case *rsa.PrivateKey:
-		if key.N == nil || key.E == 0 || key.D == nil || len(key.Primes) < 2 {
+		if key == nil || key.N == nil || key.E == 0 || key.D == nil || len(key.Primes) < 2 {
 			return false
 		}
 	case ed25519.PublicKey:
