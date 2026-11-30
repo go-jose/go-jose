@@ -115,14 +115,26 @@ func (k JSONWebKey) MarshalJSON() ([]byte, error) {
 	case ed25519.PublicKey:
 		raw, err = fromEdPublicKey(key)
 	case *ecdsa.PublicKey:
+		if key == nil {
+			return nil, errors.New("go-jose/go-jose: invalid ECDSA public key")
+		}
 		raw, err = fromEcPublicKey(key)
 	case *rsa.PublicKey:
+		if key == nil {
+			return nil, errors.New("go-jose/go-jose: invalid RSA public key")
+		}
 		raw = fromRsaPublicKey(key)
 	case ed25519.PrivateKey:
 		raw, err = fromEdPrivateKey(key)
 	case *ecdsa.PrivateKey:
+		if key == nil {
+			return nil, errors.New("go-jose/go-jose: invalid ECDSA private key")
+		}
 		raw, err = fromEcPrivateKey(key)
 	case *rsa.PrivateKey:
+		if key == nil {
+			return nil, errors.New("go-jose/go-jose: invalid RSA private key")
+		}
 		raw, err = fromRsaPrivateKey(key)
 	case []byte:
 		raw, err = fromSymmetricKey(key)
