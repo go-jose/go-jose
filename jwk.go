@@ -398,6 +398,26 @@ type JSONWebKeySet struct {
 	Keys []JSONWebKey `json:"keys"`
 }
 
+// UnmarshalJSON implements json.Unmarshaler. It rejects an object that does not
+// contain the required "keys" member rather than silently decoding it as an
+// empty set.
+//
+// RFC 7517 Section 5: a JWK Set "MUST have a 'keys' member, with its value
+// being an array of JWKs".
+func (s *JSONWebKeySet) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Keys *[]JSONWebKey `json:"keys"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw.Keys == nil {
+		return errors.New("go-jose/go-jose: JWK Set is missing required \"keys\" member")
+	}
+	s.Keys = *raw.Keys
+	return nil
+}
+
 // Key convenience method returns keys by key ID. Specification states
 // that a JWK Set "SHOULD" use distinct key IDs, but allows for some
 // cases where they are not distinct. Hence method returns a slice

@@ -1526,3 +1526,19 @@ func TestJWKPaddingY(t *testing.T) {
 		t.Errorf("Expected key to be invalid, but it was valid.")
 	}
 }
+
+func TestJWKSetRequiresKeysMember(t *testing.T) {
+	// RFC 7517 Section 5: a JWK Set "MUST have a 'keys' member, with its value
+	// being an array of JWKs". An object without that member is malformed and
+	// must be rejected rather than silently decoded as an empty set.
+	for _, input := range []string{`{}`, `{"foo":1}`} {
+		var set JSONWebKeySet
+		err := json.Unmarshal([]byte(input), &set)
+		assert.Error(t, err, "expected error for JWK Set without keys member: "+input)
+	}
+
+	// A present "keys" member, including an empty array, remains valid.
+	var set JSONWebKeySet
+	require.NoError(t, json.Unmarshal([]byte(`{"keys":[]}`), &set))
+	require.Equal(t, len(set.Keys), 0)
+}
