@@ -90,6 +90,7 @@ allows attaching a key id.
 |:-------------------|--------------------------------------------------------------------------------------------------------------------------------------|
 | RSA                | *[rsa.PublicKey](https://pkg.go.dev/crypto/rsa/#PublicKey), *[rsa.PrivateKey](https://pkg.go.dev/crypto/rsa/#PrivateKey)             |
 | ECDH, ECDSA        | *[ecdsa.PublicKey](https://pkg.go.dev/crypto/ecdsa/#PublicKey), *[ecdsa.PrivateKey](https://pkg.go.dev/crypto/ecdsa/#PrivateKey)     |
+| ECDH (X25519)      | *[ecdh.PublicKey](https://pkg.go.dev/crypto/ecdh#PublicKey), *[ecdh.PrivateKey](https://pkg.go.dev/crypto/ecdh#PrivateKey)           |
 | EdDSA<sup>1</sup>  | [ed25519.PublicKey](https://pkg.go.dev/crypto/ed25519#PublicKey), [ed25519.PrivateKey](https://pkg.go.dev/crypto/ed25519#PrivateKey) |
 | ML-DSA<sup>2</sup> | *[mldsa.PublicKey](https://pkg.go.dev/crypto/mldsa#PublicKey), *[mldsa.PrivateKey](https://pkg.go.dev/crypto/mldsa#PrivateKey)       |
 | AES, HMAC          | []byte                                                                                                                               |
