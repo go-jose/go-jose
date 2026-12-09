@@ -17,6 +17,7 @@
 package jose
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/rsa"
 	"errors"
@@ -124,6 +125,7 @@ type Recipient struct {
 	// Key must have one of these types:
 	//  - ed25519.PublicKey
 	//  - *ecdsa.PublicKey
+	//  - *ecdh.PublicKey (X25519 only)
 	//  - *rsa.PublicKey
 	//  - *JSONWebKey
 	//  - JSONWebKey
@@ -188,16 +190,29 @@ func NewEncrypter(enc ContentEncryption, rcpt Recipient, opts *EncrypterOptions)
 		return encrypter, nil
 	case ECDH_ES:
 		// ECDH-ES (w/o key wrapping) is similar to DIRECT mode
-		keyDSA, ok := rawKey.(*ecdsa.PublicKey)
-		if !ok {
+		var recipientInfo recipientKeyInfo
+		switch publicKey := rawKey.(type) {
+		case *ecdsa.PublicKey:
+			encrypter.keyGenerator = ecKeyGenerator{
+				size:      encrypter.cipher.keySize(),
+				algID:     string(enc),
+				publicKey: publicKey,
+			}
+			recipientInfo, _ = newECDHRecipient(rcpt.Algorithm, publicKey)
+		case *ecdh.PublicKey:
+			var err error
+			recipientInfo, err = newX25519Recipient(rcpt.Algorithm, publicKey)
+			if err != nil {
+				return nil, err
+			}
+			encrypter.keyGenerator = x25519KeyGenerator{
+				size:      encrypter.cipher.keySize(),
+				algID:     string(enc),
+				publicKey: publicKey,
+			}
+		default:
 			return nil, ErrUnsupportedKeyType
 		}
-		encrypter.keyGenerator = ecKeyGenerator{
-			size:      encrypter.cipher.keySize(),
-			algID:     string(enc),
-			publicKey: keyDSA,
-		}
-		recipientInfo, _ := newECDHRecipient(rcpt.Algorithm, keyDSA)
 		recipientInfo.keyID = keyID
 		if rcpt.KeyID != "" {
 			recipientInfo.keyID = rcpt.KeyID
@@ -284,6 +299,8 @@ func makeJWERecipient(alg KeyAlgorithm, encryptionKey any) (recipientKeyInfo, er
 		return newRSARecipient(alg, encryptionKey)
 	case *ecdsa.PublicKey:
 		return newECDHRecipient(alg, encryptionKey)
+	case *ecdh.PublicKey:
+		return newX25519Recipient(alg, encryptionKey)
 	case []byte:
 		return newSymmetricRecipient(alg, encryptionKey)
 	case string:
@@ -311,6 +328,13 @@ func newDecrypter(decryptionKey any) (keyDecrypter, error) {
 		}, nil
 	case *ecdsa.PrivateKey:
 		return &ecDecrypterSigner{
+			privateKey: decryptionKey,
+		}, nil
+	case *ecdh.PrivateKey:
+		if decryptionKey.Curve() != ecdh.X25519() {
+			return nil, ErrUnsupportedKeyType
+		}
+		return &x25519Decrypter{
 			privateKey: decryptionKey,
 		}, nil
 	case []byte:
@@ -445,6 +469,7 @@ func validateContentEncryptionKeySize(cek []byte, cipher contentCipher) error {
 // The decryptionKey argument must contain a private or symmetric key
 // and must have one of these types:
 //   - *ecdsa.PrivateKey
+//   - *ecdh.PrivateKey (X25519 only)
 //   - *rsa.PrivateKey
 //   - *JSONWebKey
 //   - JSONWebKey

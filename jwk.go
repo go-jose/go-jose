@@ -19,6 +19,7 @@ package jose
 import (
 	"bytes"
 	"crypto"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -116,10 +117,14 @@ func (k JSONWebKey) MarshalJSON() ([]byte, error) {
 		raw, err = fromEdPublicKey(key)
 	case *ecdsa.PublicKey:
 		raw, err = fromEcPublicKey(key)
+	case *ecdh.PublicKey:
+		raw, err = fromX25519PublicKey(key)
 	case *rsa.PublicKey:
 		raw = fromRsaPublicKey(key)
 	case ed25519.PrivateKey:
 		raw, err = fromEdPrivateKey(key)
+	case *ecdh.PrivateKey:
+		raw, err = fromX25519PrivateKey(key)
 	case *ecdsa.PrivateKey:
 		raw, err = fromEcPrivateKey(key)
 	case *rsa.PrivateKey:
@@ -292,6 +297,22 @@ func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
 				keyPub = key
 			}
 		}
+		if raw.Crv == "X25519" {
+			if raw.D != nil {
+				var priv *ecdh.PrivateKey
+				priv, err = raw.x25519PrivateKey()
+				if err != nil {
+					return err
+				}
+				key, keyPub = priv, priv.PublicKey()
+			} else {
+				key, err = raw.x25519PublicKey()
+				if err != nil {
+					return err
+				}
+				keyPub = key
+			}
+		}
 	case "AKP":
 		key, err = mldsaParseJWK(&raw, certPub)
 		if err != nil {
@@ -417,6 +438,14 @@ const rsaThumbprintTemplate = `{"e":"%s","kty":"RSA","n":"%s"}`
 const ecThumbprintTemplate = `{"crv":"%s","kty":"EC","x":"%s","y":"%s"}`
 const edThumbprintTemplate = `{"crv":"%s","kty":"OKP","x":"%s"}`
 
+func x25519ThumbprintInput(pub *ecdh.PublicKey) (string, error) {
+	if pub == nil || pub.Curve() != ecdh.X25519() {
+		return "", errors.New("go-jose/go-jose: invalid X25519 public key")
+	}
+	return fmt.Sprintf(edThumbprintTemplate, "X25519",
+		newBuffer(pub.Bytes()).base64()), nil
+}
+
 func ecThumbprintInput(curve elliptic.Curve, x, y *big.Int) (string, error) {
 	coordLength := curveSize(curve)
 	crv, err := curveName(curve)
@@ -470,6 +499,10 @@ func (k *JSONWebKey) Thumbprint(hash crypto.Hash) ([]byte, error) {
 		input, err = rsaThumbprintInput(key.N, key.E)
 	case ed25519.PrivateKey:
 		input, err = edThumbprintInput(ed25519.PublicKey(key[32:]))
+	case *ecdh.PublicKey:
+		input, err = x25519ThumbprintInput(key)
+	case *ecdh.PrivateKey:
+		input, err = x25519ThumbprintInput(key.PublicKey())
 	case OpaqueSigner:
 		return key.Public().Thumbprint(hash)
 	default:
@@ -492,7 +525,7 @@ func (k *JSONWebKey) Thumbprint(hash crypto.Hash) ([]byte, error) {
 // IsPublic returns true if the JWK represents a public key (not symmetric, not private).
 func (k *JSONWebKey) IsPublic() bool {
 	switch k.Key.(type) {
-	case *ecdsa.PublicKey, *rsa.PublicKey, ed25519.PublicKey:
+	case *ecdsa.PublicKey, *rsa.PublicKey, ed25519.PublicKey, *ecdh.PublicKey:
 		return true
 	default:
 		return mldsaIsPublic(k.Key)
@@ -512,6 +545,8 @@ func (k *JSONWebKey) Public() JSONWebKey {
 		ret.Key = key.Public()
 	case ed25519.PrivateKey:
 		ret.Key = key.Public()
+	case *ecdh.PrivateKey:
+		ret.Key = key.PublicKey()
 	default:
 		pub, ok := mldsaPublicOf(k.Key)
 		if !ok {
@@ -550,6 +585,14 @@ func (k *JSONWebKey) Valid() bool {
 		}
 	case ed25519.PrivateKey:
 		if len(key) != 64 {
+			return false
+		}
+	case *ecdh.PublicKey:
+		if key == nil || key.Curve() != ecdh.X25519() {
+			return false
+		}
+	case *ecdh.PrivateKey:
+		if key == nil || key.Curve() != ecdh.X25519() {
 			return false
 		}
 	default:
@@ -606,6 +649,62 @@ func fromEdPublicKey(pub ed25519.PublicKey) (*rawJSONWebKey, error) {
 		Crv: "Ed25519",
 		X:   newBuffer(pub),
 	}, nil
+}
+
+func fromX25519PublicKey(pub *ecdh.PublicKey) (*rawJSONWebKey, error) {
+	if pub == nil || pub.Curve() != ecdh.X25519() {
+		return nil, errors.New("go-jose/go-jose: unsupported ECDH curve, only X25519 is supported")
+	}
+	return &rawJSONWebKey{
+		Kty: "OKP",
+		Crv: "X25519",
+		X:   newBuffer(pub.Bytes()),
+	}, nil
+}
+
+func fromX25519PrivateKey(priv *ecdh.PrivateKey) (*rawJSONWebKey, error) {
+	if priv == nil {
+		return nil, errors.New("go-jose/go-jose: invalid X25519 private key")
+	}
+	raw, err := fromX25519PublicKey(priv.PublicKey())
+	if err != nil {
+		return nil, err
+	}
+	raw.D = newBuffer(priv.Bytes())
+	return raw, nil
+}
+
+func (key rawJSONWebKey) x25519PublicKey() (*ecdh.PublicKey, error) {
+	if key.X == nil {
+		return nil, errors.New("go-jose/go-jose: invalid X25519 key, missing x value")
+	}
+	publicKey, err := ecdh.X25519().NewPublicKey(key.X.bytes())
+	if err != nil {
+		return nil, fmt.Errorf("go-jose/go-jose: invalid X25519 public key: %w", err)
+	}
+	return publicKey, nil
+}
+
+func (key rawJSONWebKey) x25519PrivateKey() (*ecdh.PrivateKey, error) {
+	var missing []string
+	if key.D == nil {
+		missing = append(missing, "D")
+	}
+	if key.X == nil {
+		missing = append(missing, "X")
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("go-jose/go-jose: invalid X25519 private key, missing %s value(s)", strings.Join(missing, ", "))
+	}
+
+	privateKey, err := ecdh.X25519().NewPrivateKey(key.D.bytes())
+	if err != nil {
+		return nil, fmt.Errorf("go-jose/go-jose: invalid X25519 private key: %w", err)
+	}
+	if !bytes.Equal(privateKey.PublicKey().Bytes(), key.X.bytes()) {
+		return nil, errors.New("go-jose/go-jose: invalid X25519 private key, x does not match d")
+	}
+	return privateKey, nil
 }
 
 func fromRsaPublicKey(pub *rsa.PublicKey) *rawJSONWebKey {
