@@ -18,8 +18,12 @@ package jose
 
 import (
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
 )
 
@@ -198,4 +202,64 @@ func ExampleEncrypter_encryptWithAuthData() {
 	var aad = []byte("This is authenticated, but public data")
 
 	encrypter.EncryptWithAuthData(plaintext, aad)
+}
+
+// ParseJSONWebKeySet skips the keys it doesn't support. To reject a set that
+// has any such key instead, for example when validating a set that you produce
+// yourself, decode the keys one by one.
+func ExampleParseJSONWebKeySet_strict() {
+	parseStrict := func(data []byte) (*JSONWebKeySet, error) {
+		var doc struct {
+			Keys []jsontext.Value `json:"keys"`
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return nil, err
+		}
+		if doc.Keys == nil {
+			return nil, errors.New(`missing "keys" member`)
+		}
+
+		keys := make([]JSONWebKey, len(doc.Keys))
+		for i, member := range doc.Keys {
+			if err := keys[i].UnmarshalJSON(member); err != nil {
+				return nil, fmt.Errorf("key %d: %w", i, err)
+			}
+			// JSONWebKey.UnmarshalJSON also accepts private and symmetric
+			// keys, so reject them here.
+			if !keys[i].IsPublic() {
+				return nil, fmt.Errorf("key %d is not a public key", i)
+			}
+		}
+
+		return NewJSONWebKeySet(keys...), nil
+	}
+
+	const ecKey = `{"kty":"EC","crv":"P-256","kid":"1",
+		"x":"MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4",
+		"y":"4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"}`
+
+	set, err := parseStrict([]byte(`{"keys":[` + ecKey + `]}`))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("keys:", len(set.Keys))
+
+	_, err = parseStrict([]byte(`{"keys":[` + ecKey + `,{"kty":"FUTURE"}]}`))
+	fmt.Println("unsupported key:", errors.Is(err, ErrUnsupportedKeyType))
+
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	privJWK, err := JSONWebKey{Key: priv}.MarshalJSON()
+	if err != nil {
+		panic(err)
+	}
+	_, err = parseStrict([]byte(`{"keys":[` + string(privJWK) + `]}`))
+	fmt.Println("private key:", err)
+
+	// Output:
+	// keys: 1
+	// unsupported key: true
+	// private key: key 0 is not a public key
 }
