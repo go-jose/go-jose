@@ -25,6 +25,8 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
@@ -372,5 +374,73 @@ func TestNewJSONWebKeySetEmptyRoundTrip(t *testing.T) {
 	}
 	if _, err := ParseJSONWebKeySet(out, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// jsonPackages are the two JSON implementations a caller may use. Most code
+// still uses encoding/json (v1), so the failures must hold for both.
+var jsonPackages = []struct {
+	name      string
+	marshal   func(any) ([]byte, error)
+	unmarshal func([]byte, any) error
+}{
+	{"v1", jsonv1.Marshal, jsonv1.Unmarshal},
+	{"v2", func(v any) ([]byte, error) { return json.Marshal(v) }, func(b []byte, v any) error { return json.Unmarshal(b, v) }},
+}
+
+func TestJSONWebKeySetEmbeddedJSONFails(t *testing.T) {
+	// A type that embeds a JWK Set gets its JSON methods promoted. Without them
+	// the set would be silently lost; see go-jose/go-jose#136.
+	type byValue struct {
+		JSONWebKeySet
+		Sequence uint64 `json:"sequence,omitempty"`
+	}
+	type byPointer struct {
+		*JSONWebKeySet
+		Sequence uint64 `json:"sequence,omitempty"`
+	}
+	data := []byte(`{"keys":[],"sequence":7}`)
+	set := NewJSONWebKeySet()
+
+	for _, pkg := range jsonPackages {
+		t.Run(pkg.name, func(t *testing.T) {
+			for name, target := range map[string]any{
+				"embedded by value":       &byValue{},
+				"embedded by pointer":     &byPointer{JSONWebKeySet: &JSONWebKeySet{}},
+				"embedded as nil pointer": &byPointer{},
+			} {
+				if err := pkg.unmarshal(data, target); !errors.Is(err, ErrJWKSJSONUnsupported) {
+					t.Errorf("Unmarshal, %s: got %v, want ErrJWKSJSONUnsupported", name, err)
+				}
+			}
+			for name, value := range map[string]any{
+				"embedded by value":              byValue{JSONWebKeySet: *set, Sequence: 7},
+				"pointer to embedded by value":   &byValue{JSONWebKeySet: *set, Sequence: 7},
+				"embedded by pointer":            byPointer{JSONWebKeySet: set, Sequence: 7},
+				"pointer to embedded by pointer": &byPointer{JSONWebKeySet: set, Sequence: 7},
+			} {
+				out, err := pkg.marshal(value)
+				if !errors.Is(err, ErrJWKSJSONUnsupported) {
+					t.Errorf("Marshal, %s: got %q, %v; want ErrJWKSJSONUnsupported", name, out, err)
+				}
+			}
+		})
+	}
+}
+
+func TestJSONWebKeySetDirectJSONFails(t *testing.T) {
+	for _, pkg := range jsonPackages {
+		t.Run(pkg.name, func(t *testing.T) {
+			var set JSONWebKeySet
+			if err := pkg.unmarshal([]byte(`{"keys":[]}`), &set); !errors.Is(err, ErrJWKSJSONUnsupported) {
+				t.Errorf("Unmarshal: got %v, want ErrJWKSJSONUnsupported", err)
+			}
+			if _, err := pkg.marshal(set); !errors.Is(err, ErrJWKSJSONUnsupported) {
+				t.Errorf("Marshal of value: got %v, want ErrJWKSJSONUnsupported", err)
+			}
+			if _, err := pkg.marshal(&set); !errors.Is(err, ErrJWKSJSONUnsupported) {
+				t.Errorf("Marshal of pointer: got %v, want ErrJWKSJSONUnsupported", err)
+			}
+		})
 	}
 }
