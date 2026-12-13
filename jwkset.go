@@ -74,6 +74,34 @@ func ParseJSONWebKeySet(data []byte, opts *JSONWebKeySetOptions) (*JSONWebKeySet
 	return set, nil
 }
 
+// ErrJWKSJSONUnsupported is returned by the JSON methods of [JSONWebKeySet].
+// A JWK Set can't be read or written through encoding/json directly, so a
+// struct that embeds a JSONWebKeySet fails loudly instead of losing its other
+// fields.
+var ErrJWKSJSONUnsupported = errors.New("go-jose/go-jose: JSONWebKeySet does not support encoding/json; use ParseJSONWebKeySet and MarshalJSONWebKeySet")
+
+// UnmarshalJSON always returns [ErrJWKSJSONUnsupported]. Use
+// [ParseJSONWebKeySet] instead.
+//
+// The method exists so that decoding into a JSONWebKeySet, or into a type that
+// embeds one, is an error. A method promoted from an embedded JSONWebKeySet
+// takes over decoding of the outer type, so one that succeeded would silently
+// ignore any other field that type declares. Embedding JSONWebKeySet is not
+// supported.
+func (s *JSONWebKeySet) UnmarshalJSON([]byte) error {
+	return ErrJWKSJSONUnsupported
+}
+
+// MarshalJSON always returns [ErrJWKSJSONUnsupported]. Use
+// [MarshalJSONWebKeySet] instead. See [JSONWebKeySet.UnmarshalJSON] for why.
+//
+// The receiver is a value so that the method also applies to a set embedded by
+// value in a struct that is marshaled by value. As a consequence, marshaling a
+// struct with a nil embedded *JSONWebKeySet panics.
+func (s JSONWebKeySet) MarshalJSON() ([]byte, error) {
+	return nil, ErrJWKSJSONUnsupported
+}
+
 // MarshalJSONWebKeySet encodes a JWK Set as {"keys":[...]}. A nil or empty set
 // is encoded with an empty array.
 //
