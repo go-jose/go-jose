@@ -39,6 +39,21 @@ import (
 	"strings"
 )
 
+// Supported "crv" values, by key type. A key with any other value is
+// unsupported.
+var (
+	ecCurves = map[string]elliptic.Curve{
+		"P-256": elliptic.P256(),
+		"P-384": elliptic.P384(),
+		"P-521": elliptic.P521(),
+	}
+	// A new OKP curve, such as X25519 (#346), has to be added here or it is
+	// rejected as unsupported. It also needs its own decoding in unmarshalJSON.
+	okpCurves = map[string]bool{
+		"Ed25519": true,
+	}
+)
+
 // rawJSONWebKey represents a public or private key in JWK format, used for parsing/serializing.
 type rawJSONWebKey struct {
 	Use string      `json:"use,omitempty"`
@@ -218,6 +233,13 @@ func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
 		(raw.K != nil || raw.D != nil || raw.P != nil || raw.Q != nil ||
 			raw.Dp != nil || raw.Dq != nil || raw.Qi != nil || raw.Priv != nil) {
 		return errors.New("go-jose/go-jose: JWK contains private parameters")
+	}
+
+	// Report an unsupported curve before looking at x5c: crypto/x509 may not be
+	// able to read a certificate on that curve either, and its error would hide
+	// that the key is just unsupported.
+	if (raw.Kty == "EC" && ecCurves[raw.Crv] == nil) || (raw.Kty == "OKP" && !okpCurves[raw.Crv]) {
+		return ErrUnsupportedKeyType
 	}
 
 	certs, err := parseCertificateChain(raw.X5c)
@@ -617,15 +639,8 @@ func fromRsaPublicKey(pub *rsa.PublicKey) *rawJSONWebKey {
 }
 
 func (key rawJSONWebKey) ecPublicKey() (*ecdsa.PublicKey, error) {
-	var curve elliptic.Curve
-	switch key.Crv {
-	case "P-256":
-		curve = elliptic.P256()
-	case "P-384":
-		curve = elliptic.P384()
-	case "P-521":
-		curve = elliptic.P521()
-	default:
+	curve, ok := ecCurves[key.Crv]
+	if !ok {
 		return nil, ErrUnsupportedKeyType
 	}
 
@@ -824,15 +839,8 @@ func fromRsaPrivateKey(rsa *rsa.PrivateKey) (*rawJSONWebKey, error) {
 }
 
 func (key rawJSONWebKey) ecPrivateKey() (*ecdsa.PrivateKey, error) {
-	var curve elliptic.Curve
-	switch key.Crv {
-	case "P-256":
-		curve = elliptic.P256()
-	case "P-384":
-		curve = elliptic.P384()
-	case "P-521":
-		curve = elliptic.P521()
-	default:
+	curve, ok := ecCurves[key.Crv]
+	if !ok {
 		return nil, ErrUnsupportedKeyType
 	}
 
