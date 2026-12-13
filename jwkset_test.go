@@ -25,7 +25,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
-	jsonv1 "encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -68,7 +67,7 @@ func TestParseJSONWebKeySetMixed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	keys := set.Keys
+	keys := set.Keys()
 	if len(keys) != 2 || keys[0].KeyID != "ec1" || keys[1].KeyID != "akp1" {
 		t.Fatalf("unexpected keys: %+v", keys)
 	}
@@ -158,8 +157,8 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(set.Keys) != 1 || set.Keys[0].KeyID != "ec1" {
-					t.Errorf("expected only the EC key, got %+v", set.Keys)
+				if len(set.Keys()) != 1 || set.Keys()[0].KeyID != "ec1" {
+					t.Errorf("expected only the EC key, got %+v", set.Keys())
 				}
 			})
 		}
@@ -194,8 +193,8 @@ func TestParseJSONWebKeySetKeepsKeysWithUnknownAlg(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(set.Keys) != 1 || set.Keys[0].Algorithm != key.Algorithm {
-				t.Errorf("expected the key with alg %q, got %+v", key.Algorithm, set.Keys)
+			if len(set.Keys()) != 1 || set.Keys()[0].Algorithm != key.Algorithm {
+				t.Errorf("expected the key with alg %q, got %+v", key.Algorithm, set.Keys())
 			}
 		})
 	}
@@ -250,8 +249,8 @@ func TestParseJSONWebKeySetEmpty(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", data, err)
 		}
-		if len(set.Keys) != 0 {
-			t.Errorf("%s: got %d keys", data, len(set.Keys))
+		if len(set.Keys()) != 0 {
+			t.Errorf("%s: got %d keys", data, len(set.Keys()))
 		}
 	}
 }
@@ -262,8 +261,8 @@ func TestParseJSONWebKeySetNullPrivateMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.Keys) != 1 {
-		t.Errorf("got %d keys, want 1", len(set.Keys))
+	if len(set.Keys()) != 1 {
+		t.Errorf("got %d keys, want 1", len(set.Keys()))
 	}
 }
 
@@ -272,8 +271,8 @@ func TestParseJSONWebKeySetAllSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.Keys) != 0 {
-		t.Errorf("got %d keys, want 0", len(set.Keys))
+	if len(set.Keys()) != 0 {
+		t.Errorf("got %d keys, want 0", len(set.Keys()))
 	}
 }
 
@@ -288,8 +287,8 @@ func TestVerifyWithParsedSetContainingAKP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.Keys) != 2 {
-		t.Fatalf("got %d keys, want 2", len(set.Keys))
+	if len(set.Keys()) != 2 {
+		t.Fatalf("got %d keys, want 2", len(set.Keys()))
 	}
 
 	signer, err := NewSigner(SigningKey{Algorithm: ES256, Key: JSONWebKey{Key: ec, KeyID: "ec1"}}, nil)
@@ -327,7 +326,7 @@ func TestParseJSONWebKeySetNilAndEmptyOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(withNil.Keys) != 1 || !reflect.DeepEqual(withNil, withEmpty) {
+	if len(withNil.Keys()) != 1 || !reflect.DeepEqual(withNil, withEmpty) {
 		t.Errorf("got %+v with nil options and %+v with empty options", withNil, withEmpty)
 	}
 }
@@ -358,14 +357,13 @@ func TestNewJSONWebKeySetCopiesKeys(t *testing.T) {
 	in := []JSONWebKey{{KeyID: "a"}}
 	set := NewJSONWebKeySet(in...)
 	in[0].KeyID = "changed"
-	if got := set.Keys[0].KeyID; got != "a" {
+	if got := set.Keys()[0].KeyID; got != "a" {
 		t.Errorf("set shares the caller's slice: %q", got)
 	}
 }
 
 func TestNewJSONWebKeySetEmptyRoundTrip(t *testing.T) {
-	// encoding/json (v1) writes a nil slice as null, which is not a valid set.
-	out, err := jsonv1.Marshal(NewJSONWebKeySet())
+	out, err := MarshalJSONWebKeySet(NewJSONWebKeySet())
 	if err != nil {
 		t.Fatal(err)
 	}
