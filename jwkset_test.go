@@ -105,6 +105,14 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 	rsaN, x, y := fixedBytes(256, 0xc3), fixedBytes(32, 1), fixedBytes(32, 2)
 	alg, crv, kty := unknownValue("alg"), unknownValue("crv"), unknownValue("kty")
 
+	// dupJWK is a valid key, apart from the duplicate member name.
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherJWK := marshalJWKForTest(t, JSONWebKey{Key: &other.PublicKey, KeyID: "ec2", Algorithm: "ES256"})
+	dupJWK := func(member string) string { return "{" + member + "," + otherJWK[1:] }
+
 	// RFC 7517, Section 5: "Implementations SHOULD ignore JWKs within a JWK Set
 	// that use "kty" (key type) values that are not understood by them, that
 	// are missing required members, or for which values are out of the
@@ -151,6 +159,13 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 		{"EC, short coordinates", `{"kty":"EC","crv":"P-256","x":"AQ","y":"AQ"}`},
 		{"RSA, n not base64", `{"kty":"RSA","n":"!!","e":"AQAB"}`},
 		{"AKP, pub of the wrong length", `{"kty":"AKP","alg":"` + mldsa44 + `","pub":"AQ"}`},
+
+		// Duplicate member names (RFC 7517, Section 4).
+		{"duplicate kid", dupJWK(`"kid":"ec3"`)},
+		{"duplicate kty", dupJWK(`"kty":"RSA"`)},
+		{"duplicate identical member", dupJWK(`"kid":"ec2"`)},
+		{"duplicate private member", `{"kty":"EC","crv":"P-256","x":"` + x + `","y":"` + y + `","d":"AQ","d":"AQ"}`},
+		{"duplicate member, unknown kty", `{"kty":"` + kty + `","kty":"` + kty + `"}`},
 	}
 	for _, tc := range tests {
 		// The position of a key must not matter, in particular a key left out
@@ -225,6 +240,9 @@ func TestParseJSONWebKeySetErrors(t *testing.T) {
 		{"keys not an array", `{"keys":{}}`},
 		{"not an object", `[]`},
 		{"not json", `{"keys":`},
+		{"duplicate keys", `{"keys":[],"keys":[]}`},
+		{"duplicate member in the set", `{"keys":[],"other":1,"other":2}`},
+		{"data after the set", `{"keys":[]} {}`},
 		{"key not an object", `{"keys":[1]}`},
 		{"key is a string", `{"keys":["EC"]}`},
 		{"key is null", `{"keys":[null]}`},
