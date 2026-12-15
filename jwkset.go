@@ -25,9 +25,9 @@ import (
 	"io"
 )
 
-// JSONWebKeySetOptions changes how [ParseJSONWebKeySet] behaves. There are no
-// options yet: the type exists so that they can be added later without
-// breaking compatibility. Passing nil selects the defaults.
+// JSONWebKeySetOptions changes how [ParseJSONWebKeySet] behaves.
+// Options are no-op yet, present for future extensions without
+// breaking compatibility.
 type JSONWebKeySetOptions struct{}
 
 // NewJSONWebKeySet returns a JWK Set containing a copy of the given keys.
@@ -35,7 +35,6 @@ func NewJSONWebKeySet(keys ...JSONWebKey) *JSONWebKeySet {
 	return &JSONWebKeySet{Keys: append([]JSONWebKey{}, keys...)}
 }
 
-// knownKeyTypes are the "kty" values go-jose may be able to decode.
 var knownKeyTypes = map[string]bool{
 	"EC":  true,
 	"RSA": true,
@@ -44,7 +43,6 @@ var knownKeyTypes = map[string]bool{
 	"AKP": true,
 }
 
-// privateKeyMembers hold private or symmetric key material.
 var privateKeyMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"}
 
 // ParseJSONWebKeySet parses a JWK Set (RFC 7517, Section 5) of public keys.
