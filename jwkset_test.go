@@ -17,10 +17,14 @@
 package jose
 
 import (
+	"bytes"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
 	jsonv1 "encoding/json"
 	"errors"
 	"fmt"
@@ -73,23 +77,135 @@ func TestParseJSONWebKeySetMixed(t *testing.T) {
 	}
 }
 
-func TestParseJSONWebKeySetUnknownAKPAlgorithm(t *testing.T) {
+// unknownValue returns a value that will never be registered (RFC 6963), so
+// tests don't break when go-jose adds a new key type, curve or algorithm.
+func unknownValue(name string) string {
+	return "urn:example:go-jose:" + name
+}
+
+// fixedBytes returns n bytes of b, base64url encoded.
+func fixedBytes(n int, b byte) string {
+	return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, n))
+}
+
+func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ecJWK := marshalJWKForTest(t, JSONWebKey{Key: &ec.PublicKey, KeyID: "ec1", Algorithm: "ES256"})
-	// An AKP key for an algorithm go-jose doesn't know about, such as one from a
-	// future specification, is skipped like any other unsupported key.
-	slh := `{"kty":"AKP","alg":"SLH-DSA-SHA2-128s","kid":"slh","pub":"AQ"}`
-	data := `{"keys":[` + ecJWK + `,` + slh + `]}`
+	mldsa44 := string(MLDSA44)
 
-	set, err := ParseJSONWebKeySet([]byte(data), nil)
+	// x and y are not a point on P-256.
+	rsaN, x, y := fixedBytes(256, 0xc3), fixedBytes(32, 1), fixedBytes(32, 2)
+	alg, crv, kty := unknownValue("alg"), unknownValue("crv"), unknownValue("kty")
+
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.Keys) != 1 || set.Keys[0].KeyID != "ec1" {
-		t.Errorf("unexpected keys: %+v", set.Keys)
+	otherJWK := marshalJWKForTest(t, JSONWebKey{Key: &other.PublicKey, KeyID: "ec2", Algorithm: "ES256"})
+	dupJWK := func(member string) string { return "{" + member + "," + otherJWK[1:] }
+
+	tests := []struct {
+		name string
+		key  string
+	}{
+		// Unknown key types.
+		{"unknown kty", `{"kty":"` + kty + `","alg":"` + alg + `","x":"` + x + `"}`},
+		{"unknown kty, invalid members", `{"kty":"` + kty + `","n":"!!not base64!!","x5c":["@@@"]}`},
+		{"unknown kty, private members", `{"kty":"` + kty + `","d":"` + x + `","k":"` + x + `"}`},
+		{"missing kty", `{"kid":"a","x":"` + x + `"}`},
+		{"kty not a string", `{"kty":1}`},
+
+		// Known key types with an unknown algorithm and invalid key material.
+		{"AKP, unknown alg", `{"kty":"AKP","alg":"` + alg + `","pub":"` + fixedBytes(1312, 7) + `"}`},
+		{"RSA, unknown alg, invalid e", `{"kty":"RSA","alg":"` + alg + `","n":"` + rsaN + `","e":"` + fixedBytes(32, 0xff) + `"}`},
+		{"EC, unknown alg, invalid point", `{"kty":"EC","crv":"P-256","alg":"` + alg + `","x":"` + x + `","y":"` + y + `"}`},
+		{"OKP, unknown alg, wrong length", `{"kty":"OKP","crv":"Ed25519","alg":"` + alg + `","x":"` + fixedBytes(48, 1) + `"}`},
+		{"alg not a string", `{"kty":"RSA","alg":256,"n":"` + rsaN + `","e":"AQAB"}`},
+
+		// Known key types with an unknown curve.
+		{"EC, unknown crv", `{"kty":"EC","crv":"` + crv + `","alg":"ES256","x":"` + x + `","y":"` + y + `"}`},
+		{"OKP, unknown crv", `{"kty":"OKP","crv":"` + crv + `","x":"` + x + `"}`},
+		{"EC, unsupported crv", `{"kty":"EC","crv":"secp256k1","x":"` + x + `","y":"` + y + `"}`},
+
+		// Missing required members.
+		{"RSA without n", `{"kty":"RSA","e":"AQAB"}`},
+		{"RSA without e", `{"kty":"RSA","n":"` + rsaN + `"}`},
+		{"EC without crv", `{"kty":"EC","x":"` + x + `","y":"` + y + `"}`},
+		{"EC without x", `{"kty":"EC","crv":"P-256","y":"` + y + `"}`},
+		{"EC without y", `{"kty":"EC","crv":"P-256","x":"` + x + `"}`},
+		{"OKP without crv", `{"kty":"OKP","x":"` + x + `"}`},
+		{"OKP without x", `{"kty":"OKP","crv":"Ed25519"}`},
+		{"AKP without alg", `{"kty":"AKP","pub":"` + fixedBytes(1312, 7) + `"}`},
+		{"AKP without pub", `{"kty":"AKP","alg":"` + mldsa44 + `"}`},
+		{"oct without k", `{"kty":"oct"}`},
+
+		// Values out of the supported ranges.
+		{"EC, point not on the curve", `{"kty":"EC","crv":"P-256","alg":"ES256","x":"` + x + `","y":"` + y + `"}`},
+		{"EC, short coordinates", `{"kty":"EC","crv":"P-256","x":"AQ","y":"AQ"}`},
+		{"RSA, n not base64", `{"kty":"RSA","n":"!!","e":"AQAB"}`},
+		{"AKP, pub of the wrong length", `{"kty":"AKP","alg":"` + mldsa44 + `","pub":"AQ"}`},
+
+		// Duplicate member names.
+		{"duplicate kid", dupJWK(`"kid":"ec3"`)},
+		{"duplicate kty", dupJWK(`"kty":"RSA"`)},
+		{"duplicate identical member", dupJWK(`"kid":"ec2"`)},
+		{"duplicate private member", `{"kty":"EC","crv":"P-256","x":"` + x + `","y":"` + y + `","d":"AQ","d":"AQ"}`},
+		{"duplicate member, unknown kty", `{"kty":"` + kty + `","kty":"` + kty + `"}`},
+	}
+	for _, tc := range tests {
+		// A skipped key must not stop the keys after it from being read.
+		for _, order := range []struct{ name, data string }{
+			{"first", `{"keys":[` + tc.key + `,` + ecJWK + `]}`},
+			{"last", `{"keys":[` + ecJWK + `,` + tc.key + `]}`},
+		} {
+			t.Run(tc.name+"/"+order.name, func(t *testing.T) {
+				set, err := ParseJSONWebKeySet([]byte(order.data), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(set.Keys) != 1 || set.Keys[0].KeyID != "ec1" {
+					t.Errorf("expected only the EC key, got %+v", set.Keys)
+				}
+			})
+		}
+	}
+}
+
+// A key with an unknown "alg" is kept if its key material is valid.
+func TestParseJSONWebKeySetKeepsKeysWithUnknownAlg(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alg := unknownValue("alg")
+
+	for name, key := range map[string]JSONWebKey{
+		"RSA":                     {Key: &rsaKey.PublicKey, KeyID: "k", Algorithm: alg},
+		"EC":                      {Key: &ec.PublicKey, KeyID: "k", Algorithm: alg},
+		"OKP":                     {Key: ed, KeyID: "k", Algorithm: alg},
+		"EC, fully specified alg": {Key: &ec.PublicKey, KeyID: "k", Algorithm: "ESP256"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := `{"keys":[` + marshalJWKForTest(t, key) + `]}`
+			set, err := ParseJSONWebKeySet([]byte(data), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(set.Keys) != 1 || set.Keys[0].Algorithm != key.Algorithm {
+				t.Errorf("expected the key with alg %q, got %+v", key.Algorithm, set.Keys)
+			}
+		})
 	}
 }
 
@@ -99,8 +215,7 @@ func TestParseJSONWebKeySetErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	privateEC := marshalJWKForTest(t, JSONWebKey{Key: ec})
-	akp := mldsaPublicJWKForTest(t, "akp")
-	badAKP := fmt.Sprintf(`{"kty":"AKP","alg":%q,"pub":"AQ"}`, akp.Algorithm)
+	skipped := `{"kty":"` + unknownValue("kty") + `"}`
 
 	tests := []struct {
 		name string
@@ -111,14 +226,18 @@ func TestParseJSONWebKeySetErrors(t *testing.T) {
 		{"keys not an array", `{"keys":{}}`},
 		{"not an object", `[]`},
 		{"not json", `{"keys":`},
+		{"duplicate keys", `{"keys":[],"keys":[]}`},
+		{"duplicate member in the set", `{"keys":[],"other":1,"other":2}`},
+		{"data after the set", `{"keys":[]} {}`},
 		{"key not an object", `{"keys":[1]}`},
-		{"kty not a string", `{"keys":[{"kty":1}]}`},
-		{"missing kty", `{"keys":[{"kid":"a"}]}`},
-		{"malformed EC", `{"keys":[{"kty":"EC","crv":"P-256","x":"AQ","y":"AQ"}]}`},
-		{"malformed AKP", `{"keys":[` + badAKP + `]}`},
+		{"key is a string", `{"keys":["EC"]}`},
+		{"key is null", `{"keys":[null]}`},
 		{"private EC key", `{"keys":[` + privateEC + `]}`},
+		{"private key after a skipped key", `{"keys":[` + skipped + `,` + privateEC + `]}`},
+		{"invalid private EC key", `{"keys":[{"kty":"EC","crv":"P-256","x":"AQ","y":"AQ","d":"AQ"}]}`},
 		{"oct key", `{"keys":[{"kty":"oct","k":"AAAA"}]}`},
-		{"error after a skipped key", `{"keys":[{"kty":"FUTURE"},{"kty":"EC","crv":"P-256","x":"AQ","y":"AQ"}]}`},
+		{"private key with an unknown alg", `{"keys":[{"kty":"OKP","crv":"Ed25519","alg":"` + unknownValue("alg") + `","x":"AQ","d":"AQ"}]}`},
+		{"AKP private key", `{"keys":[{"kty":"AKP","alg":"ML-DSA-44","pub":"AQ","priv":"AQ"}]}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
