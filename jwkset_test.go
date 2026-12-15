@@ -77,18 +77,13 @@ func TestParseJSONWebKeySetMixed(t *testing.T) {
 	}
 }
 
-// unknownValue returns a "kty", "crv" or "alg" value that will never be
-// registered: RFC 6963 reserves the "example" URN namespace for examples, and
-// RFC 7517 allows these members to be such Collision-Resistant Names. Tests use
-// it so that they can't start failing when go-jose learns about a new key
-// type, curve or algorithm. Keys like these are what OSKAN (OpenID Signing Key
-// and Algorithm Negotiation) GREASE entries look like.
+// unknownValue returns a value that will never be registered (RFC 6963), so
+// tests don't break when go-jose adds a new key type, curve or algorithm.
 func unknownValue(name string) string {
 	return "urn:example:go-jose:" + name
 }
 
-// fixedBytes returns n bytes of b, base64url encoded. Tests use it as key
-// material that has the right shape but is not a valid key.
+// fixedBytes returns n bytes of b, base64url encoded.
 func fixedBytes(n int, b byte) string {
 	return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, n))
 }
@@ -101,11 +96,10 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 	ecJWK := marshalJWKForTest(t, JSONWebKey{Key: &ec.PublicKey, KeyID: "ec1", Algorithm: "ES256"})
 	mldsa44 := string(MLDSA44)
 
-	// rsaN is a well-formed RSA modulus. x and y are not a point on P-256.
+	// x and y are not a point on P-256.
 	rsaN, x, y := fixedBytes(256, 0xc3), fixedBytes(32, 1), fixedBytes(32, 2)
 	alg, crv, kty := unknownValue("alg"), unknownValue("crv"), unknownValue("kty")
 
-	// dupJWK is a valid key, apart from the duplicate member name.
 	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -113,15 +107,11 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 	otherJWK := marshalJWKForTest(t, JSONWebKey{Key: &other.PublicKey, KeyID: "ec2", Algorithm: "ES256"})
 	dupJWK := func(member string) string { return "{" + member + "," + otherJWK[1:] }
 
-	// RFC 7517, Section 5: "Implementations SHOULD ignore JWKs within a JWK Set
-	// that use "kty" (key type) values that are not understood by them, that
-	// are missing required members, or for which values are out of the
-	// supported ranges."
 	tests := []struct {
 		name string
 		key  string
 	}{
-		// Unknown key types. The rest of the key is not looked at.
+		// Unknown key types.
 		{"unknown kty", `{"kty":"` + kty + `","alg":"` + alg + `","x":"` + x + `"}`},
 		{"unknown kty, invalid members", `{"kty":"` + kty + `","n":"!!not base64!!","x5c":["@@@"]}`},
 		{"unknown kty, private members", `{"kty":"` + kty + `","d":"` + x + `","k":"` + x + `"}`},
@@ -129,8 +119,6 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 		{"kty not a string", `{"kty":1}`},
 
 		// Known key types with an unknown algorithm and invalid key material.
-		// For AKP keys, "alg" decides how "pub" is read, so an unknown "alg" is
-		// enough to leave the key out.
 		{"AKP, unknown alg", `{"kty":"AKP","alg":"` + alg + `","pub":"` + fixedBytes(1312, 7) + `"}`},
 		{"RSA, unknown alg, invalid e", `{"kty":"RSA","alg":"` + alg + `","n":"` + rsaN + `","e":"` + fixedBytes(32, 0xff) + `"}`},
 		{"EC, unknown alg, invalid point", `{"kty":"EC","crv":"P-256","alg":"` + alg + `","x":"` + x + `","y":"` + y + `"}`},
@@ -160,7 +148,7 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 		{"RSA, n not base64", `{"kty":"RSA","n":"!!","e":"AQAB"}`},
 		{"AKP, pub of the wrong length", `{"kty":"AKP","alg":"` + mldsa44 + `","pub":"AQ"}`},
 
-		// Duplicate member names (RFC 7517, Section 4).
+		// Duplicate member names.
 		{"duplicate kid", dupJWK(`"kid":"ec3"`)},
 		{"duplicate kty", dupJWK(`"kty":"RSA"`)},
 		{"duplicate identical member", dupJWK(`"kid":"ec2"`)},
@@ -168,8 +156,7 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 		{"duplicate member, unknown kty", `{"kty":"` + kty + `","kty":"` + kty + `"}`},
 	}
 	for _, tc := range tests {
-		// The position of a key must not matter, in particular a key left out
-		// at the start must not stop the keys after it from being read.
+		// A skipped key must not stop the keys after it from being read.
 		for _, order := range []struct{ name, data string }{
 			{"first", `{"keys":[` + tc.key + `,` + ecJWK + `]}`},
 			{"last", `{"keys":[` + ecJWK + `,` + tc.key + `]}`},
@@ -187,8 +174,7 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 	}
 }
 
-// A key whose "alg" go-jose doesn't know is kept if its key material can be
-// decoded. Which algorithms a token may use is up to the caller of ParseSigned.
+// A key with an unknown "alg" is kept if its key material is valid.
 func TestParseJSONWebKeySetKeepsKeysWithUnknownAlg(t *testing.T) {
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
