@@ -22,6 +22,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -910,6 +911,59 @@ func TestTamperedJWE(t *testing.T) {
 	_, err := object.Decrypt(key)
 	if err == nil {
 		t.Error("Decrypt() on invalid object should fail")
+	}
+}
+
+// TestJWERejectsLongAuthTag checks that a JWE whose authentication tag is
+// longer than the content encryption algorithm's tag is rejected. Otherwise
+// trailing ciphertext bytes can be moved into the tag, giving a second
+// serialization of the same JWE that still decrypts.
+func TestJWERejectsLongAuthTag(t *testing.T) {
+	plaintext := []byte("Lorem ipsum dolor sit amet")
+
+	for _, tc := range []struct {
+		enc ContentEncryption
+		key []byte
+	}{
+		{A128GCM, []byte("1234567890123456")},
+		{A128CBC_HS256, []byte("12345678901234567890123456789012")},
+	} {
+		t.Run(string(tc.enc), func(t *testing.T) {
+			encrypter, err := NewEncrypter(tc.enc, Recipient{Algorithm: DIRECT, Key: tc.key}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			object, err := encrypter.Encrypt(plaintext)
+			if err != nil {
+				t.Fatal(err)
+			}
+			compact, err := object.CompactSerialize()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Move the last ciphertext byte to the front of the tag.
+			parts := strings.Split(compact, ".")
+			ciphertext, err := base64.RawURLEncoding.DecodeString(parts[3])
+			if err != nil {
+				t.Fatal(err)
+			}
+			tag, err := base64.RawURLEncoding.DecodeString(parts[4])
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := len(ciphertext) - 1
+			parts[3] = base64.RawURLEncoding.EncodeToString(ciphertext[:last])
+			parts[4] = base64.RawURLEncoding.EncodeToString(append([]byte{ciphertext[last]}, tag...))
+
+			parsed, err := ParseEncryptedCompact(strings.Join(parts, "."), []KeyAlgorithm{DIRECT}, []ContentEncryption{tc.enc})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := parsed.Decrypt(tc.key); err == nil {
+				t.Errorf("Decrypt() with a %d-byte tag should fail", len(tag)+1)
+			}
+		})
 	}
 }
 
