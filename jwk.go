@@ -36,6 +36,7 @@ import (
 	"math/big"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -874,14 +875,22 @@ func (key rawJSONWebKey) ecPrivateKey() (*ecdsa.PrivateKey, error) {
 		return nil, errors.New("go-jose/go-jose: invalid EC key, X/Y are not on declared curve")
 	}
 
-	return &ecdsa.PrivateKey{
-		PublicKey: ecdsa.PublicKey{
-			Curve: curve,
-			X:     x,
-			Y:     y,
-		},
-		D: key.D.bigInt(),
-	}, nil
+	// Derive the public key from d and check that it matches x and y, so that
+	// the private key and the public key it is published as agree.
+	privateKey, err := ecdsa.ParseRawPrivateKey(curve, key.D.bytes())
+	if err != nil {
+		return nil, errors.New("go-jose/go-jose: invalid EC private key, invalid d value")
+	}
+	derived, err := privateKey.PublicKey.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	encoded := slices.Concat([]byte{4}, key.X.bytes(), key.Y.bytes())
+	if !bytes.Equal(derived, encoded) {
+		return nil, errors.New("go-jose/go-jose: invalid EC private key, x/y do not match d")
+	}
+
+	return privateKey, nil
 }
 
 func fromEcPrivateKey(ec *ecdsa.PrivateKey) (*rawJSONWebKey, error) {
