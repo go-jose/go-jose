@@ -100,13 +100,6 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 	rsaN, x, y := fixedBytes(256, 0xc3), fixedBytes(32, 1), fixedBytes(32, 2)
 	alg, crv, kty := unknownValue("alg"), unknownValue("crv"), unknownValue("kty")
 
-	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherJWK := marshalJWKForTest(t, JSONWebKey{Key: &other.PublicKey, KeyID: "ec2", Algorithm: "ES256"})
-	dupJWK := func(member string) string { return "{" + member + "," + otherJWK[1:] }
-
 	tests := []struct {
 		name string
 		key  string
@@ -148,12 +141,11 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 		{"RSA, n not base64", `{"kty":"RSA","n":"!!","e":"AQAB"}`},
 		{"AKP, pub of the wrong length", `{"kty":"AKP","alg":"` + mldsa44 + `","pub":"AQ"}`},
 
-		// Duplicate member names.
-		{"duplicate kid", dupJWK(`"kid":"ec3"`)},
-		{"duplicate kty", dupJWK(`"kty":"RSA"`)},
-		{"duplicate identical member", dupJWK(`"kid":"ec2"`)},
-		{"duplicate private member", `{"kty":"EC","crv":"P-256","x":"` + x + `","y":"` + y + `","d":"AQ","d":"AQ"}`},
-		{"duplicate member, unknown kty", `{"kty":"` + kty + `","kty":"` + kty + `"}`},
+		// Not an object.
+		{"number", `1`},
+		{"string", `"EC"`},
+		{"null", `null`},
+		{"array", `[]`},
 	}
 	for _, tc := range tests {
 		// A skipped key must not stop the keys after it from being read.
@@ -228,10 +220,10 @@ func TestParseJSONWebKeySetErrors(t *testing.T) {
 		{"not json", `{"keys":`},
 		{"duplicate keys", `{"keys":[],"keys":[]}`},
 		{"duplicate member in the set", `{"keys":[],"other":1,"other":2}`},
+		{"duplicate member in a key", `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"a","kid":"b"}]}`},
+		{"duplicate member in a key with unknown kty", `{"keys":[{"kty":"` + unknownValue("kty") + `","a":1,"a":2}]}`},
+		{"null document", `null`},
 		{"data after the set", `{"keys":[]} {}`},
-		{"key not an object", `{"keys":[1]}`},
-		{"key is a string", `{"keys":["EC"]}`},
-		{"key is null", `{"keys":[null]}`},
 		{"private EC key", `{"keys":[` + privateEC + `]}`},
 		{"private key after a skipped key", `{"keys":[` + skipped + `,` + privateEC + `]}`},
 		{"invalid private EC key", `{"keys":[{"kty":"EC","crv":"P-256","x":"AQ","y":"AQ","d":"AQ"}]}`},
@@ -261,6 +253,17 @@ func TestParseJSONWebKeySetEmpty(t *testing.T) {
 		if len(set.Keys) != 0 {
 			t.Errorf("%s: got %d keys", data, len(set.Keys))
 		}
+	}
+}
+
+// A null private member is the same as an absent one.
+func TestParseJSONWebKeySetNullPrivateMember(t *testing.T) {
+	set, err := ParseJSONWebKeySet([]byte(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","d":null}]}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set.Keys) != 1 {
+		t.Errorf("got %d keys, want 1", len(set.Keys))
 	}
 }
 

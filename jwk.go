@@ -218,10 +218,12 @@ func (k *JSONWebKey) UnmarshalJSON(data []byte) error {
 	return k.unmarshalJSON(data, true)
 }
 
+var errPrivateKey = errors.New("go-jose/go-jose: JWK contains private parameters")
+
 // unmarshalJSON reads a key from its JSON representation.
 //
-// If allowPrivate is false, a JWK with private key material is rejected and the
-// function is safe for use against untrusted input.
+// If allowPrivate is false, a JWK with private key material is rejected with
+// errPrivateKey and the function is safe for use against untrusted input.
 func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
 	var raw rawJSONWebKey
 	err = json.Unmarshal(data, &raw)
@@ -229,17 +231,30 @@ func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
 		return err
 	}
 
+	// Report an unsupported key type or curve before looking at other members.
+	// Names like "d" may not be private in an unknown key type, and crypto/x509
+	// may not be able to read an x5c certificate for an unsupported key.
+	switch raw.Kty {
+	case "EC":
+		if ecCurves[raw.Crv] == nil {
+			return ErrUnsupportedKeyType
+		}
+	case "OKP":
+		if !okpCurves[raw.Crv] {
+			return ErrUnsupportedKeyType
+		}
+	case "RSA", "oct", "AKP":
+	case "":
+		// kty MUST be present
+		return fmt.Errorf("go-jose/go-jose: missing json web key type")
+	default:
+		return ErrUnsupportedKeyType
+	}
+
 	if !allowPrivate &&
 		(raw.K != nil || raw.D != nil || raw.P != nil || raw.Q != nil ||
 			raw.Dp != nil || raw.Dq != nil || raw.Qi != nil || raw.Priv != nil) {
-		return errors.New("go-jose/go-jose: JWK contains private parameters")
-	}
-
-	// Report an unsupported curve before looking at x5c: crypto/x509 may not be
-	// able to read a certificate on that curve either, and its error would hide
-	// that the key is just unsupported.
-	if (raw.Kty == "EC" && ecCurves[raw.Crv] == nil) || (raw.Kty == "OKP" && !okpCurves[raw.Crv]) {
-		return ErrUnsupportedKeyType
+		return errPrivateKey
 	}
 
 	certs, err := parseCertificateChain(raw.X5c)
@@ -322,9 +337,6 @@ func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
 		// mldsaParseJWK compared certPub using (*mldsa.PublicKey).Equal, so the
 		// generic comparison below only needs to confirm that a leaf key exists.
 		keyPub = certPub
-	case "":
-		// kty MUST be present
-		return fmt.Errorf("go-jose/go-jose: missing json web key type")
 	}
 
 	if key == nil {
