@@ -405,6 +405,49 @@ func TestRoundtripEcPrivate(t *testing.T) {
 	}
 }
 
+func TestEcPrivateKeyRejectsMismatchedPublicKey(t *testing.T) {
+	for _, curve := range []elliptic.Curve{elliptic.P256(), elliptic.P384(), elliptic.P521()} {
+		t.Run(curve.Params().Name, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(curve, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := ecdsa.GenerateKey(curve, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			raw, err := fromEcPrivateKey(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// d belongs to a different key than x and y.
+			mismatched := *raw
+			mismatched.D = newFixedSizeBuffer(other.D.Bytes(), dSize(curve))
+			b, err := json.Marshal(mismatched)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var jwk JSONWebKey
+			if err := jwk.UnmarshalJSON(b); err == nil {
+				t.Errorf("accepted EC private JWK whose x/y do not match d: %s", b)
+			}
+
+			// d is zero, which is not a valid private key.
+			zero := *raw
+			zero.D = newFixedSizeBuffer(nil, dSize(curve))
+			b, err = json.Marshal(zero)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := jwk.UnmarshalJSON(b); err == nil {
+				t.Errorf("accepted EC private JWK with d = 0: %s", b)
+			}
+		})
+	}
+}
+
 func TestRoundtripX509(t *testing.T) {
 	x5tSHA1 := sha1.Sum(testCertificates[0].Raw)
 	x5tSHA256 := sha256.Sum256(testCertificates[0].Raw)
