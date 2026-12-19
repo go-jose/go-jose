@@ -23,6 +23,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -770,5 +771,25 @@ func TestSignUnmarshalableExtraHeader(t *testing.T) {
 	}
 	if _, err := signer.Sign([]byte("payload")); err == nil {
 		t.Error("expected error signing with unmarshalable extra header")
+	}
+}
+
+func TestVerifyRejectsLowOrderEd25519PublicKey(t *testing.T) {
+	// Identity point as a public key. Go's ed25519.Verify accepts any
+	// signature with R=identity and S=0 for this key, so a forged JWS with
+	// no signing key at all would otherwise verify successfully.
+	pub := make([]byte, ed25519.PublicKeySize)
+	pub[0] = 1
+	sig := append(append([]byte{}, pub...), make([]byte, ed25519.SignatureSize-ed25519.PublicKeySize)...)
+	token := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"EdDSA"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"bank","sub":"admin"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString(sig)
+
+	obj, err := ParseSignedCompact(token, []SignatureAlgorithm{EdDSA})
+	if err != nil {
+		t.Fatalf("ParseSignedCompact: %v", err)
+	}
+	if _, err := obj.Verify(ed25519.PublicKey(pub)); err == nil {
+		t.Fatal("Verify accepted a signature forged with a low-order Ed25519 public key")
 	}
 }
