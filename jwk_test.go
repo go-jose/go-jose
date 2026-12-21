@@ -1253,6 +1253,65 @@ func TestJWKSetKey(t *testing.T) {
 	}
 }
 
+// EC keys on curves that neither go-jose nor crypto/x509 supports, each with a
+// self-signed certificate for the key, generated with openssl.
+const secp256k1JWKWithX5c = `{"kty":"EC","kid":"secp256k1","crv":"secp256k1",` +
+	`"x":"Q086XDb-eNSEnwyAiIOrY-sG97IMck69P9x0vpNMPg8",` +
+	`"y":"v7Qn08hchRwM8DQEsAV4CZkmjr3-efFw_SdSni6_mzw",` +
+	`"x5c":["` +
+	"MIIBgTCCASigAwIBAgIUWNiOajp5RHNTGo6wTSXp5WHe3OcwCgYIKoZIzj0EAwIwFzEVMBMGA1UE" +
+	"AwwMZ28tam9zZS10ZXN0MCAXDTI2MTIxMzE1MzQwOVoYDzIxMjYxMTE5MTUzNDA5WjAXMRUwEwYD" +
+	"VQQDDAxnby1qb3NlLXRlc3QwVjAQBgcqhkjOPQIBBgUrgQQACgNCAARDTzpcNv541ISfDICIg6tj" +
+	"6wb3sgxyTr0/3HS+k0w+D7+0J9PIXIUcDPA0BLAFeAmZJo69/nnxcP0nUp4uv5s8o1MwUTAdBgNV" +
+	"HQ4EFgQUJVD12YB+mQ01dMwjDGEfQsYGubIwHwYDVR0jBBgwFoAUJVD12YB+mQ01dMwjDGEfQsYG" +
+	"ubIwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBM0qI2qxhrTQPMibGBveWj6psi" +
+	"fjp36x/kPQ2BWgYdlgIgFIcFb6YNvys0nuesBnNjcuqwI+l19+ixDGm9BySC5Po=" +
+	`"]}`
+
+const brainpoolP256r1JWKWithX5c = `{"kty":"EC","kid":"brainpoolP256r1","crv":"brainpoolP256r1",` +
+	`"x":"kno5Rj4gTTeSrkUDjWTQ2t6siS8yNchV1x5zhYkzyck",` +
+	`"y":"Tx-EAQavKuE8DLO00698lT8EWhc1tWnpS3I6NXPEOdU",` +
+	`"x5c":["` +
+	"MIIBhjCCASygAwIBAgIUBJiXiKeojyFiyNMbmcp0ze6ZK+AwCgYIKoZIzj0EAwIwFzEVMBMGA1UE" +
+	"AwwMZ28tam9zZS10ZXN0MCAXDTI2MTIxMzE1MzQwOVoYDzIxMjYxMTE5MTUzNDA5WjAXMRUwEwYD" +
+	"VQQDDAxnby1qb3NlLXRlc3QwWjAUBgcqhkjOPQIBBgkrJAMDAggBAQcDQgAEkno5Rj4gTTeSrkUD" +
+	"jWTQ2t6siS8yNchV1x5zhYkzyclPH4QBBq8q4TwMs7TTr3yVPwRaFzW1aelLcjo1c8Q51aNTMFEw" +
+	"HQYDVR0OBBYEFK1W8Ch1wkmgBoqo1+Rg3EnaH8+WMB8GA1UdIwQYMBaAFK1W8Ch1wkmgBoqo1+Rg" +
+	"3EnaH8+WMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIgI+yoqssnn9nf7qocCB/B" +
+	"WttF8TW4DqBFRNxKBvrpjvUCIQCI/UAHmyZhz3Vqb3PUAZp/QwF4xnJzqs0kCRbjVwqh/Q==" +
+	`"]}`
+
+func TestUnsupportedCurveWithX5c(t *testing.T) {
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecJWK, err := JSONWebKey{Key: &ec.PublicKey, KeyID: "p256"}.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, data := range map[string]string{
+		"secp256k1":       secp256k1JWKWithX5c,
+		"brainpoolP256r1": brainpoolP256r1JWKWithX5c,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var key JSONWebKey
+			if err := key.UnmarshalJSON([]byte(data)); !errors.Is(err, ErrUnsupportedKeyType) {
+				t.Errorf("got %v, want ErrUnsupportedKeyType", err)
+			}
+
+			set, err := ParseJSONWebKeySet([]byte(`{"keys":[`+data+`,`+string(ecJWK)+`]}`), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(set.Keys) != 1 || set.Keys[0].KeyID != "p256" {
+				t.Errorf("expected only the P-256 key, got %+v", set.Keys)
+			}
+		})
+	}
+}
+
 func TestJWKSymmetricKey(t *testing.T) {
 	sample1 := `{"kty":"oct","alg":"A128KW","k":"GawgguFyGrWKav7AX4VKUg"}`
 	sample2 := `{"kty":"oct","k":"AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow","kid":"HMAC key used in JWS spec Appendix A.1 example"}`
