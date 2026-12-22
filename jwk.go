@@ -39,6 +39,21 @@ import (
 	"github.com/go-jose/go-jose/v4/json"
 )
 
+// Supported "crv" values, by key type. A key with any other value is
+// unsupported.
+var (
+	ecCurves = map[string]elliptic.Curve{
+		"P-256": elliptic.P256(),
+		"P-384": elliptic.P384(),
+		"P-521": elliptic.P521(),
+	}
+	// A new OKP curve, such as X25519 (#346), has to be added here or it is
+	// rejected as unsupported. It also needs its own decoding in unmarshalJSON.
+	okpCurves = map[string]bool{
+		"Ed25519": true,
+	}
+)
+
 // rawJSONWebKey represents a public or private key in JWK format, used for parsing/serializing.
 type rawJSONWebKey struct {
 	Use string      `json:"use,omitempty"`
@@ -203,10 +218,12 @@ func (k *JSONWebKey) UnmarshalJSON(data []byte) error {
 	return k.unmarshalJSON(data, true)
 }
 
+var errPrivateKey = errors.New("go-jose/go-jose: JWK contains private parameters")
+
 // unmarshalJSON reads a key from its JSON representation.
 //
-// If allowPrivate is false, a JWK with private key material is rejected and the
-// function is safe for use against untrusted input.
+// If allowPrivate is false, a JWK with private key material is rejected with
+// errPrivateKey and the function is safe for use against untrusted input.
 func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
 	var raw rawJSONWebKey
 	err = json.Unmarshal(data, &raw)
@@ -214,10 +231,30 @@ func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
 		return err
 	}
 
+	// Report an unsupported key type or curve before looking at other members.
+	// Names like "d" may not be private in an unknown key type, and crypto/x509
+	// may not be able to read an x5c certificate for an unsupported key.
+	switch raw.Kty {
+	case "EC":
+		if ecCurves[raw.Crv] == nil {
+			return ErrUnsupportedKeyType
+		}
+	case "OKP":
+		if !okpCurves[raw.Crv] {
+			return ErrUnsupportedKeyType
+		}
+	case "RSA", "oct", "AKP":
+	case "":
+		// kty MUST be present
+		return fmt.Errorf("go-jose/go-jose: missing json web key type")
+	default:
+		return ErrUnsupportedKeyType
+	}
+
 	if !allowPrivate &&
 		(raw.K != nil || raw.D != nil || raw.P != nil || raw.Q != nil ||
 			raw.Dp != nil || raw.Dq != nil || raw.Qi != nil || raw.Priv != nil) {
-		return errors.New("go-jose/go-jose: JWK contains private parameters")
+		return errPrivateKey
 	}
 
 	certs, err := parseCertificateChain(raw.X5c)
@@ -300,9 +337,6 @@ func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
 		// mldsaParseJWK compared certPub using (*mldsa.PublicKey).Equal, so the
 		// generic comparison below only needs to confirm that a leaf key exists.
 		keyPub = certPub
-	case "":
-		// kty MUST be present
-		return fmt.Errorf("go-jose/go-jose: missing json web key type")
 	}
 
 	if key == nil {
@@ -617,15 +651,8 @@ func fromRsaPublicKey(pub *rsa.PublicKey) *rawJSONWebKey {
 }
 
 func (key rawJSONWebKey) ecPublicKey() (*ecdsa.PublicKey, error) {
-	var curve elliptic.Curve
-	switch key.Crv {
-	case "P-256":
-		curve = elliptic.P256()
-	case "P-384":
-		curve = elliptic.P384()
-	case "P-521":
-		curve = elliptic.P521()
-	default:
+	curve, ok := ecCurves[key.Crv]
+	if !ok {
 		return nil, ErrUnsupportedKeyType
 	}
 
@@ -824,15 +851,8 @@ func fromRsaPrivateKey(rsa *rsa.PrivateKey) (*rawJSONWebKey, error) {
 }
 
 func (key rawJSONWebKey) ecPrivateKey() (*ecdsa.PrivateKey, error) {
-	var curve elliptic.Curve
-	switch key.Crv {
-	case "P-256":
-		curve = elliptic.P256()
-	case "P-384":
-		curve = elliptic.P384()
-	case "P-521":
-		curve = elliptic.P521()
-	default:
+	curve, ok := ecCurves[key.Crv]
+	if !ok {
 		return nil, ErrUnsupportedKeyType
 	}
 
