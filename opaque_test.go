@@ -204,7 +204,7 @@ func makeOpaqueVerifier(t *testing.T, verificationKey []any, alg SignatureAlgori
 }
 
 func TestRoundtripsJWEOpaque(t *testing.T) {
-	keyAlgs := []KeyAlgorithm{RSA1_5, RSA_OAEP, RSA_OAEP_256}
+	keyAlgs := []KeyAlgorithm{RSA1_5, RSA_OAEP, RSA_OAEP_256, RSA_OAEP_384, RSA_OAEP_512}
 	encs := []ContentEncryption{A128GCM, A256GCM, A128CBC_HS256, A256CBC_HS512}
 
 	serializers := []func(*JSONWebEncryption) (string, error){
