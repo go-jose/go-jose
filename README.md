@@ -52,7 +52,7 @@ verification with `ErrJWKSKidNotFound`. If you need strict parsing, see the
 `ParseJSONWebKeySet` strict example in the package documentation.
 
 Sets with private or symmetric keys are no longer supported:
-`ParseJSONWebKeySet` rejects them. If you load your own private keys, for
+`ParseJSONWebKeySet` and `MarshalJSONWebKeySet` reject them. If you load your own private keys, for
 example to decrypt, decode each key with `JSONWebKey.UnmarshalJSON`, which is
 only safe with trusted input, and pass the keys to `NewJSONWebKeySet`.
 

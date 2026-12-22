@@ -113,14 +113,18 @@ func (s JSONWebKeySet) MarshalJSON() ([]byte, error) {
 // MarshalJSONWebKeySet encodes a JWK Set as {"keys":[...]}. A nil or empty set
 // is encoded with an empty array.
 //
-// Every key is written as it is, including any private or symmetric key
-// material. [ParseJSONWebKeySet] does not accept such output, and it must not be
-// published.
+// Like [ParseJSONWebKeySet], it only handles public keys. It returns an error,
+// and writes nothing, if any key is private or symmetric.
 func MarshalJSONWebKeySet(s *JSONWebKeySet) ([]byte, error) {
 	doc := struct {
 		Keys []JSONWebKey `json:"keys"`
 	}{Keys: []JSONWebKey{}}
 	if s != nil && len(s.keys) > 0 {
+		for i := range s.keys {
+			if !s.keys[i].IsPublic() {
+				return nil, fmt.Errorf("go-jose/go-jose: invalid JWK Set: key %d is not a public key", i)
+			}
+		}
 		doc.Keys = s.keys
 	}
 	return json.Marshal(doc)

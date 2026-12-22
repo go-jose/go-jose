@@ -394,6 +394,42 @@ func TestNewJSONWebKeySetCopiesKeys(t *testing.T) {
 	}
 }
 
+func TestMarshalJSONWebKeySetRefusesNonPublicKeys(t *testing.T) {
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := JSONWebKey{Key: &ec.PublicKey, KeyID: "pub"}
+
+	for name, key := range map[string]JSONWebKey{
+		"private EC key": {Key: ec, KeyID: "priv"},
+		"symmetric key":  {Key: []byte("0123456789abcdef"), KeyID: "sym"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := MarshalJSONWebKeySet(NewJSONWebKeySet(pub, key))
+			if err == nil {
+				t.Fatalf("expected an error, got %s", out)
+			}
+			if out != nil {
+				t.Errorf("expected no output on error, got %s", out)
+			}
+		})
+	}
+
+	// The output of a public set is accepted by ParseJSONWebKeySet.
+	out, err := MarshalJSONWebKeySet(NewJSONWebKeySet(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := ParseJSONWebKeySet(out, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := set.Keys(); len(got) != 1 || got[0].KeyID != "pub" {
+		t.Errorf("unexpected keys after a round trip: %+v", got)
+	}
+}
+
 func TestNewJSONWebKeySetEmptyRoundTrip(t *testing.T) {
 	out, err := MarshalJSONWebKeySet(NewJSONWebKeySet())
 	if err != nil {
