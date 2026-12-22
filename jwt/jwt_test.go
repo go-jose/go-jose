@@ -83,14 +83,12 @@ func TestGetClaimsWithoutVerification(t *testing.T) {
 }
 
 func TestDecodeTokenWithJWKS(t *testing.T) {
-	jwks := &jose.JSONWebKeySet{
-		Keys: []jose.JSONWebKey{
-			{
-				KeyID: "foobar",
-				Key:   &testPrivRSAKey1.PublicKey,
-			},
+	jwks := jose.NewJSONWebKeySet(
+		jose.JSONWebKey{
+			KeyID: "foobar",
+			Key:   &testPrivRSAKey1.PublicKey,
 		},
-	}
+	)
 
 	tok, err := ParseSigned(rsaSignedTokenWithKid, []jose.SignatureAlgorithm{jose.RS256})
 	if assert.NoError(t, err, "Error parsing signed token.") {
@@ -115,14 +113,12 @@ func TestDecodeTokenWithJWKS(t *testing.T) {
 // TestDecodeTokenWithMismatchedJWKSKID tests a case where the JWT has a KID
 // header which does not match any of the keys in the JWKS.
 func TestDecodeTokenWithMismatchedJWKSKID(t *testing.T) {
-	jwks := &jose.JSONWebKeySet{
-		Keys: []jose.JSONWebKey{
-			{
-				KeyID: "does-not-match",
-				Key:   &testPrivRSAKey1.PublicKey,
-			},
+	jwks := jose.NewJSONWebKeySet(
+		jose.JSONWebKey{
+			KeyID: "does-not-match",
+			Key:   &testPrivRSAKey1.PublicKey,
 		},
-	}
+	)
 
 	tok, err := ParseSigned(rsaSignedTokenWithKid, []jose.SignatureAlgorithm{jose.RS256})
 	if assert.NoError(t, err, "Error parsing signed token.") {

@@ -365,10 +365,10 @@ func TestVerifyMultiJWKSPerSignatureKid(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	jwks := &JSONWebKeySet{Keys: []JSONWebKey{
-		{KeyID: "foo", Key: keyFoo.Public()},
-		{KeyID: "bar", Key: keyBar.Public()},
-	}}
+	jwks := NewJSONWebKeySet(
+		JSONWebKey{KeyID: "foo", Key: keyFoo.Public()},
+		JSONWebKey{KeyID: "bar", Key: keyBar.Public()},
+	)
 
 	idx, sig, out, err := parsed.VerifyMulti(jwks)
 	if err != nil {
@@ -412,9 +412,9 @@ func TestVerifyMultiJWKSNoMatchingKid(t *testing.T) {
 	}
 
 	// The JWKS contains a usable key, but under a kid that matches no signature.
-	jwks := &JSONWebKeySet{Keys: []JSONWebKey{
-		{KeyID: "other", Key: key.Public()},
-	}}
+	jwks := NewJSONWebKeySet(
+		JSONWebKey{KeyID: "other", Key: key.Public()},
+	)
 
 	_, _, _, err = parsed.VerifyMulti(jwks)
 	if err == nil {
@@ -422,9 +422,9 @@ func TestVerifyMultiJWKSNoMatchingKid(t *testing.T) {
 	}
 
 	// The JWKS contains a usable key matching the second signature.
-	jwks = &JSONWebKeySet{Keys: []JSONWebKey{
-		{KeyID: "bar", Key: key.Public()},
-	}}
+	jwks = NewJSONWebKeySet(
+		JSONWebKey{KeyID: "bar", Key: key.Public()},
+	)
 	_, _, _, err = parsed.VerifyMulti(jwks)
 	if err != nil {
 		t.Errorf("verifying with JWK Set that includes 'bar': %s", err)
@@ -576,9 +576,7 @@ func TestSignerKid(t *testing.T) {
 	}
 
 	// Verify with JWKS
-	_, err = parsed.Verify(&JSONWebKeySet{
-		Keys: []JSONWebKey{jwk.Public()},
-	})
+	_, err = parsed.Verify(NewJSONWebKeySet(jwk.Public()))
 	if err != nil {
 		t.Error("problem verifying with JWKS", err)
 	}

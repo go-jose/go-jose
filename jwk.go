@@ -36,6 +36,7 @@ import (
 	"math/big"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -427,18 +428,32 @@ func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
 	return
 }
 
-// JSONWebKeySet represents a JWK Set object.
+// JSONWebKeySet represents a JWK Set object (RFC 7517, Section 5).
+//
+// Use [ParseJSONWebKeySet] to read a JWK Set from JSON,
+// [MarshalJSONWebKeySet] to write one and [NewJSONWebKeySet] to build one.
 type JSONWebKeySet struct {
-	Keys []JSONWebKey `json:"keys"`
+	keys []JSONWebKey
+}
+
+// Keys returns a copy of the keys in the set. It returns nil for a nil set.
+func (s *JSONWebKeySet) Keys() []JSONWebKey {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.keys)
 }
 
 // Key convenience method returns keys by key ID. Specification states
 // that a JWK Set "SHOULD" use distinct key IDs, but allows for some
 // cases where they are not distinct. Hence method returns a slice
-// of JSONWebKeys.
+// of JSONWebKeys. It returns nil for a nil set.
 func (s *JSONWebKeySet) Key(kid string) []JSONWebKey {
+	if s == nil {
+		return nil
+	}
 	var keys []JSONWebKey
-	for _, key := range s.Keys {
+	for _, key := range s.keys {
 		if key.KeyID == kid {
 			keys = append(keys, key)
 		}

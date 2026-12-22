@@ -31,6 +31,37 @@ released with several breaking API changes, and will require Go's
 `encoding/json/v2` and Go 1.27.  In the future it will support at least the
 current and previous Go release.
 
+#### Migrating JWK Sets to v5
+
+`JSONWebKeySet.Keys` is no longer an exported field, and a `JSONWebKeySet` can
+no longer be read or written with `encoding/json` directly. The attempt returns
+an error.
+
+| v4 | v5 |
+| --- | --- |
+| `json.Unmarshal(data, &set)` | `set, err := jose.ParseJSONWebKeySet(data, nil)` |
+| `json.Marshal(&set)` | `jose.MarshalJSONWebKeySet(set)` |
+| `set.Keys` | `set.Keys()` |
+| `jose.JSONWebKeySet{Keys: keys}` | `jose.NewJSONWebKeySet(keys...)` |
+
+`ParseJSONWebKeySet` follows RFC 7517 section 5: it skips keys it does not
+support, such as an unknown `kty` or an unsupported curve, instead of failing
+the whole set. This is the right behavior for a set you don't control, such as
+one fetched from a `jwks_uri`. A token signed with a skipped key fails
+verification with `ErrJWKSKidNotFound`. If you need strict parsing, see the
+`ParseJSONWebKeySet` strict example in the package documentation.
+
+Sets with private or symmetric keys are no longer supported:
+`ParseJSONWebKeySet` and `MarshalJSONWebKeySet` reject them. If you load your own private keys, for
+example to decrypt, decode each key with `JSONWebKey.UnmarshalJSON`, which is
+only safe with trusted input, and pass the keys to `NewJSONWebKeySet`.
+
+Embedding `JSONWebKeySet` in a struct to add fields next to `keys` is not
+supported, because both `Marshal` and `Unmarshal` of that struct now fail. To
+read such a document, unmarshal the extra fields into a struct without the set
+and pass the same bytes to `ParseJSONWebKeySet`. To write it, marshal the set
+with `MarshalJSONWebKeySet` and add your fields to the resulting object.
+
 Version 4 is now feature-frozen, receiving only bug fixes.
 
     import "github.com/go-jose/go-jose/v4"
