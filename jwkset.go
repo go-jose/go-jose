@@ -43,8 +43,9 @@ func NewJSONWebKeySet(keys ...JSONWebKey) *JSONWebKeySet {
 // algorithms with [ParseSigned]. If every key is skipped, the set is empty.
 //
 // It returns an error if the input is not an object with a "keys" array, if any
-// object in it has duplicate member names, or if a key with a supported "kty"
-// and "crv" has private or symmetric key material.
+// object in it has duplicate member names, if two keys have the same non-empty
+// "kid", or if a key with a supported "kty" and "crv" has private or symmetric
+// key material. A key that is skipped does not count for "kid".
 func ParseJSONWebKeySet(data []byte, opts *JSONWebKeySetOptions) (*JSONWebKeySet, error) {
 	var raw struct {
 		Keys []jsontext.Value `json:"keys"`
@@ -58,6 +59,7 @@ func ParseJSONWebKeySet(data []byte, opts *JSONWebKeySetOptions) (*JSONWebKeySet
 	}
 
 	set := &JSONWebKeySet{keys: []JSONWebKey{}}
+	seen := map[string]struct{}{}
 
 	for i, member := range raw.Keys {
 		var key JSONWebKey
@@ -67,6 +69,12 @@ func ParseJSONWebKeySet(data []byte, opts *JSONWebKeySetOptions) (*JSONWebKeySet
 		}
 		if err != nil {
 			continue
+		}
+		if key.KeyID != "" {
+			if _, ok := seen[key.KeyID]; ok {
+				return nil, fmt.Errorf("go-jose/go-jose: invalid JWK Set: key %d: duplicate \"kid\" %q", i, key.KeyID)
+			}
+			seen[key.KeyID] = struct{}{}
 		}
 		set.keys = append(set.keys, key)
 	}

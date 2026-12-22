@@ -231,6 +231,8 @@ func TestParseJSONWebKeySetErrors(t *testing.T) {
 		{"oct key", `{"keys":[{"kty":"oct","k":"AAAA"}]}`},
 		{"private key with an unknown alg", `{"keys":[{"kty":"OKP","crv":"Ed25519","alg":"` + unknownValue("alg") + `","x":"AQ","d":"AQ"}]}`},
 		{"AKP private key", `{"keys":[{"kty":"AKP","alg":"ML-DSA-44","pub":"AQ","priv":"AQ"}]}`},
+		{"duplicate kid", `{"keys":[` + ed25519JWK("a") + `,` + ed25519JWK("a") + `]}`},
+		{"duplicate kid, other keys between", `{"keys":[` + ed25519JWK("a") + `,` + skipped + `,` + ed25519JWK("b") + `,` + ed25519JWK("a") + `]}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -240,6 +242,34 @@ func TestParseJSONWebKeySetErrors(t *testing.T) {
 			}
 			if set != nil {
 				t.Errorf("expected nil set on error, got %v", set)
+			}
+		})
+	}
+}
+
+func ed25519JWK(kid string) string {
+	return `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"` + kid + `"}`
+}
+
+func TestParseJSONWebKeySetKid(t *testing.T) {
+	skippedWithKid := `{"kty":"` + unknownValue("kty") + `","kid":"a"}`
+	tests := []struct {
+		name string
+		keys string
+		want int
+	}{
+		{"distinct kids", ed25519JWK("a") + `,` + ed25519JWK("b"), 2},
+		{"no kid", ed25519JWK("") + `,` + ed25519JWK(""), 2},
+		{"skipped key with the same kid", skippedWithKid + `,` + ed25519JWK("a"), 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			set, err := ParseJSONWebKeySet([]byte(`{"keys":[`+tc.keys+`]}`), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(set.Keys()); got != tc.want {
+				t.Errorf("got %d keys, want %d", got, tc.want)
 			}
 		})
 	}
