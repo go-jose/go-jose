@@ -88,13 +88,22 @@ func (kew *keyEncryptWrapper) Algs() []KeyAlgorithm {
 	return kew.algs
 }
 
-func (kew *keyEncryptWrapper) encryptKey(cek []byte, alg KeyAlgorithm) (recipientInfo, error) {
+func (kew *keyEncryptWrapper) EncryptKey(cek []byte, alg KeyAlgorithm, opts OpaqueKeyEncryptOptions) ([]byte, map[HeaderKey]any, error) {
+	if sr, ok := kew.wrapped.(*symmetricKeyCipher); ok {
+		sr.p2c, sr.p2s = opts.PBES2Count, opts.PBES2Salt
+	}
 	info, err := kew.wrapped.encryptKey(cek, alg)
 	if err != nil {
-		return recipientInfo{}, err
+		return nil, nil, err
 	}
 
-	return info, nil
+	header := map[HeaderKey]any{}
+	for k, v := range *info.header {
+		if k != headerP2C && k != headerP2S {
+			header[k] = v
+		}
+	}
+	return info.encryptedKey, header, nil
 }
 
 type keyDecryptWrapper struct {
@@ -237,6 +246,62 @@ func TestRoundtripsJWEOpaque(t *testing.T) {
 				}
 				if !bytes.Equal(decrypted, plaintext) {
 					t.Errorf("alg %s enc %s serializer %d: got %q, want %q", alg, enc, i, decrypted, plaintext)
+				}
+			}
+		}
+	}
+}
+
+func TestOpaqueKeyRoundtripJWE(t *testing.T) {
+	keyAlgs := []KeyAlgorithm{
+		ECDH_ES_A128KW, ECDH_ES_A192KW, ECDH_ES_A256KW, A128KW, A192KW, A256KW,
+		RSA1_5, RSA_OAEP, RSA_OAEP_256, A128GCMKW, A192GCMKW, A256GCMKW,
+		PBES2_HS256_A128KW, PBES2_HS384_A192KW, PBES2_HS512_A256KW,
+	}
+	encAlgs := []ContentEncryption{A128GCM, A192GCM, A256GCM, A128CBC_HS256, A192CBC_HS384, A256CBC_HS512}
+	kid := "test-kid"
+
+	serializers := []func(*JSONWebEncryption) (string, error){
+		func(obj *JSONWebEncryption) (string, error) { return obj.CompactSerialize() },
+		func(obj *JSONWebEncryption) (string, error) { return obj.FullSerialize(), nil },
+	}
+
+	for _, alg := range keyAlgs {
+		for _, enc := range encAlgs {
+			for _, testKey := range generateTestKeys(alg, enc) {
+				for _, serializer := range serializers {
+					kew := makeOpaqueKeyEncrypter(t, testKey.enc, alg, kid)
+					encrypter, err := NewEncrypter(
+						enc,
+						Recipient{
+							Algorithm:  alg,
+							Key:        kew,
+							PBES2Count: 1000,
+						},
+						&EncrypterOptions{},
+					)
+					if err != nil {
+						t.Fatal(err, alg)
+					}
+
+					jwe, err := encrypter.Encrypt([]byte("foo bar"))
+					if err != nil {
+						t.Fatal(err, alg)
+					}
+
+					dw := makeOpaqueKeyDecrypter(t, testKey.dec, alg)
+					jwe = jweSerialize(t, serializer, jwe, dw, alg, enc)
+					if jwe.Header.KeyID != kid {
+						t.Errorf("expected jwe kid to equal %s but got %s", kid, jwe.Header.KeyID)
+					}
+
+					out, err := jwe.Decrypt(dw)
+					if err != nil {
+						t.Fatal(err, out)
+					}
+					if string(out) != "foo bar" {
+						t.Errorf("expected decrypted jwe to equal %s but got %s", "foo bar", string(out))
+					}
 				}
 			}
 		}
@@ -466,4 +531,77 @@ func TestOpaqueSignerPublicKeyTypes(t *testing.T) {
 			assertOpaqueSignerPublicKeyTypes(t, tt.alg, tt.key, tt.wantErr)
 		})
 	}
+}
+
+type pbes2OptsRecorder struct {
+	opts   []OpaqueKeyEncryptOptions
+	header map[HeaderKey]any
+}
+
+func (r *pbes2OptsRecorder) KeyID() string { return "" }
+
+func (r *pbes2OptsRecorder) Algs() []KeyAlgorithm { return []KeyAlgorithm{PBES2_HS256_A128KW} }
+
+func (r *pbes2OptsRecorder) EncryptKey(cek []byte, _ KeyAlgorithm, opts OpaqueKeyEncryptOptions) ([]byte, map[HeaderKey]any, error) {
+	r.opts = append(r.opts, opts)
+	return cek, r.header, nil
+}
+
+func TestOpaqueKeyEncrypterPBES2Defaults(t *testing.T) {
+	newEncrypter := func(t *testing.T, r *pbes2OptsRecorder, rcpt Recipient) Encrypter {
+		rcpt.Algorithm, rcpt.Key = PBES2_HS256_A128KW, r
+		encrypter, err := NewEncrypter(A128GCM, rcpt, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encrypter
+	}
+
+	t.Run("defaults", func(t *testing.T) {
+		r := &pbes2OptsRecorder{}
+		encrypter := newEncrypter(t, r, Recipient{})
+		for i := range 2 {
+			obj, err := encrypter.Encrypt([]byte("foo bar"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := r.opts[i]
+			if opts.PBES2Count != defaultP2C || len(opts.PBES2Salt) != defaultP2SSize {
+				t.Fatalf("PBES2 defaults not applied: %+v", opts)
+			}
+			p2c, err := obj.protected.getP2C()
+			if err != nil || p2c != defaultP2C {
+				t.Errorf("got p2c %d (err %v), want %d", p2c, err, defaultP2C)
+			}
+			p2s, err := obj.protected.getP2S()
+			if err != nil || p2s == nil || !bytes.Equal(p2s.bytes(), opts.PBES2Salt) {
+				t.Errorf("p2s header does not match the salt passed to EncryptKey (err %v)", err)
+			}
+		}
+		if bytes.Equal(r.opts[0].PBES2Salt, r.opts[1].PBES2Salt) {
+			t.Error("default PBES2 salt reused across messages")
+		}
+	})
+
+	t.Run("caller values", func(t *testing.T) {
+		r := &pbes2OptsRecorder{}
+		obj, err := newEncrypter(t, r, Recipient{PBES2Count: 1000, PBES2Salt: []byte("salt")}).Encrypt([]byte("foo bar"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.opts[0].PBES2Count != 1000 || string(r.opts[0].PBES2Salt) != "salt" {
+			t.Errorf("caller's PBES2 values not passed: %+v", r.opts[0])
+		}
+		if p2c, _ := obj.protected.getP2C(); p2c != 1000 {
+			t.Errorf("got p2c %d, want 1000", p2c)
+		}
+	})
+
+	t.Run("p2c and p2s returned", func(t *testing.T) {
+		for _, k := range []HeaderKey{headerP2C, headerP2S} {
+			if _, err := newEncrypter(t, &pbes2OptsRecorder{header: map[HeaderKey]any{k: "x"}}, Recipient{}).Encrypt([]byte("foo bar")); err == nil {
+				t.Errorf("returning %q for PBES2 should fail", k)
+			}
+		}
+	})
 }

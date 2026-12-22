@@ -117,7 +117,7 @@ func (eo *EncrypterOptions) WithType(typ ContentType) *EncrypterOptions {
 // PBES2Count and PBES2Salt correspond with the  "p2c" and "p2s" headers used
 // on the password-based encryption algorithms PBES2-HS256+A128KW,
 // PBES2-HS384+A192KW, and PBES2-HS512+A256KW. If they are not provided a safe
-// default of 100000 will be used for the count and a 128-bit random salt will
+// default of 600000 will be used for the count and a 128-bit random salt will
 // be generated.
 type Recipient struct {
 	Algorithm KeyAlgorithm
@@ -268,10 +268,17 @@ func (ctx *genericEncrypter) addRecipient(recipient Recipient) (err error) {
 
 	switch recipient.Algorithm {
 	case PBES2_HS256_A128KW, PBES2_HS384_A192KW, PBES2_HS512_A256KW:
-		if sr, ok := recipientInfo.keyEncrypter.(*symmetricKeyCipher); ok {
-			sr.p2c = recipient.PBES2Count
-			sr.p2s = recipient.PBES2Salt
+		switch ke := recipientInfo.keyEncrypter.(type) {
+		case *symmetricKeyCipher:
+			ke.p2c, ke.p2s = recipient.PBES2Count, recipient.PBES2Salt
+		case *opaqueKeyEncrypter:
+			ke.opts.PBES2Count, ke.opts.PBES2Salt = recipient.PBES2Count, recipient.PBES2Salt
 		}
+	}
+
+	if oke, ok := recipientInfo.keyEncrypter.(*opaqueKeyEncrypter); ok {
+		oke.opts.ContentEncryption = ctx.contentAlg
+		oke.extraHeaders = ctx.extraHeaders
 	}
 
 	ctx.recipients = append(ctx.recipients, recipientInfo)

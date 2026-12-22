@@ -150,6 +150,20 @@ func getPbkdf2Params(alg KeyAlgorithm) (int, func() hash.Hash) {
 	}
 }
 
+// pbes2Params returns count and salt with the defaults applied.
+func pbes2Params(count int, salt []byte) (int, []byte, error) {
+	if count <= 0 {
+		count = defaultP2C
+	}
+	if len(salt) == 0 {
+		var err error
+		if salt, err = getRandomSalt(defaultP2SSize); err != nil {
+			return 0, nil, err
+		}
+	}
+	return count, salt, nil
+}
+
 // getRandomSalt generates a new salt of the given size.
 func getRandomSalt(size int) ([]byte, error) {
 	salt := make([]byte, size)
@@ -312,16 +326,12 @@ func (ctx *symmetricKeyCipher) encryptKey(cek []byte, alg KeyAlgorithm) (recipie
 			header:       &rawHeader{},
 		}, nil
 	case PBES2_HS256_A128KW, PBES2_HS384_A192KW, PBES2_HS512_A256KW:
-		if len(ctx.p2s) == 0 {
-			salt, err := getRandomSalt(defaultP2SSize)
+		if ctx.p2c <= 0 || len(ctx.p2s) == 0 {
+			p2c, p2s, err := pbes2Params(ctx.p2c, ctx.p2s)
 			if err != nil {
 				return recipientInfo{}, err
 			}
-			ctx.p2s = salt
-		}
-
-		if ctx.p2c <= 0 {
-			ctx.p2c = defaultP2C
+			ctx.p2c, ctx.p2s = p2c, p2s
 		}
 
 		// salt is UTF8(Alg) || 0x00 || Salt Input
