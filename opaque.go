@@ -17,9 +17,11 @@
 package jose
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
+	"fmt"
 	"slices"
 )
 
@@ -104,20 +106,35 @@ func (o *opaqueVerifier) verifyPayload(payload []byte, signature []byte, alg Sig
 }
 
 // OpaqueKeyEncrypter is an interface that supports encrypting keys with an opaque key.
-//
-// Note: this cannot currently be implemented outside this package because of its
-// unexported method.
+// It cannot be used with [DIRECT] or [ECDH_ES]: they send no encrypted key,
+// the CEK is the shared key or derived from it.
 type OpaqueKeyEncrypter interface {
 	// KeyID returns the kid
 	KeyID() string
 	// Algs returns a list of supported key encryption algorithms.
 	Algs() []KeyAlgorithm
-	// encryptKey encrypts the CEK using the given algorithm.
-	encryptKey(cek []byte, alg KeyAlgorithm) (recipientInfo, error)
+	// EncryptKey returns the encrypted cek and header parameters such as
+	// "iv"; a []byte value is base64url-encoded. Returning "alg", "enc",
+	// "zip", "crit", "kid", an ExtraHeaders key or a non-public JSONWebKey
+	// is an error, as is returning "p2c" or "p2s" for PBES2, which go-jose
+	// writes itself.
+	EncryptKey(cek []byte, alg KeyAlgorithm, opts OpaqueKeyEncryptOptions) (encryptedKey []byte, header map[HeaderKey]any, err error)
+}
+
+// OpaqueKeyEncryptOptions holds the parameters passed to
+// [OpaqueKeyEncrypter.EncryptKey].
+type OpaqueKeyEncryptOptions struct {
+	ContentEncryption ContentEncryption
+	PBES2Count        int
+	// PBES2Salt is the "p2s" salt input; the PBKDF2 salt is
+	// UTF8(alg) || 0x00 || PBES2Salt (RFC 7518 section 4.8.1.1).
+	PBES2Salt []byte
 }
 
 type opaqueKeyEncrypter struct {
-	encrypter OpaqueKeyEncrypter
+	encrypter    OpaqueKeyEncrypter
+	opts         OpaqueKeyEncryptOptions
+	extraHeaders map[HeaderKey]any
 }
 
 func newOpaqueKeyEncrypter(alg KeyAlgorithm, encrypter OpaqueKeyEncrypter) (recipientKeyInfo, error) {
@@ -139,7 +156,53 @@ func newOpaqueKeyEncrypter(alg KeyAlgorithm, encrypter OpaqueKeyEncrypter) (reci
 }
 
 func (oke *opaqueKeyEncrypter) encryptKey(cek []byte, alg KeyAlgorithm) (recipientInfo, error) {
-	return oke.encrypter.encryptKey(cek, alg)
+	opts := oke.opts
+	header := rawHeader{}
+	switch alg {
+	case PBES2_HS256_A128KW, PBES2_HS384_A192KW, PBES2_HS512_A256KW:
+		var err error
+		if opts.PBES2Count, opts.PBES2Salt, err = pbes2Params(opts.PBES2Count, opts.PBES2Salt); err != nil {
+			return recipientInfo{}, err
+		}
+		if err = header.set(headerP2C, opts.PBES2Count); err != nil {
+			return recipientInfo{}, err
+		}
+		if err = header.set(headerP2S, newBuffer(opts.PBES2Salt)); err != nil {
+			return recipientInfo{}, err
+		}
+	}
+
+	encryptedKey, params, err := oke.encrypter.EncryptKey(bytes.Clone(cek), alg, opts)
+	if err != nil {
+		return recipientInfo{}, err
+	}
+
+	for k, v := range params {
+		switch _, written := header[k]; {
+		case written, k == headerAlgorithm, k == headerEncryption, k == headerCompression, k == headerCritical, k == headerKeyID:
+			return recipientInfo{}, fmt.Errorf("go-jose/go-jose: opaque key encrypter returned reserved header parameter %q", k)
+		}
+		if _, ok := oke.extraHeaders[k]; ok {
+			return recipientInfo{}, fmt.Errorf("go-jose/go-jose: opaque key encrypter returned header parameter %q that is also set in ExtraHeaders", k)
+		}
+		switch tv := v.(type) {
+		case []byte:
+			v = newBuffer(tv)
+		case JSONWebKey:
+			v = &tv
+		}
+		if jwk, ok := v.(*JSONWebKey); ok && jwk != nil && !jwk.IsPublic() {
+			return recipientInfo{}, fmt.Errorf("%w in opaque key encrypter header parameter %q", ErrNotPublic, k)
+		}
+		if err = header.set(k, v); err != nil {
+			return recipientInfo{}, err
+		}
+	}
+
+	return recipientInfo{
+		encryptedKey: encryptedKey,
+		header:       &header,
+	}, nil
 }
 
 // OpaqueKeyDecrypter is an interface that supports decrypting keys with an opaque key.
