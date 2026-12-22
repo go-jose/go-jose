@@ -49,15 +49,15 @@ See below for a table of supported algorithms. Algorithm identifiers match
 the names in the [JSON Web Algorithms](https://dx.doi.org/10.17487/RFC7518)
 standard where possible. The Godoc reference has a list of constants.
 
-| Key encryption         | Algorithm identifier(s)                        |
-|:-----------------------|:-----------------------------------------------|
-| RSA-PKCS#1v1.5         | RSA1_5                                         |
-| RSA-OAEP               | RSA-OAEP, RSA-OAEP-256                         |
-| AES key wrap           | A128KW, A192KW, A256KW                         |
-| AES-GCM key wrap       | A128GCMKW, A192GCMKW, A256GCMKW                |
-| ECDH-ES + AES key wrap | ECDH-ES+A128KW, ECDH-ES+A192KW, ECDH-ES+A256KW |
-| ECDH-ES (direct)       | ECDH-ES[^multirecipient]                       |
-| Direct encryption      | dir[^multirecipient]                           |
+| Key encryption         | Algorithm identifier(s)                            |
+|:-----------------------|:---------------------------------------------------|
+| RSA-PKCS#1v1.5         | RSA1_5                                             |
+| RSA-OAEP               | RSA-OAEP, RSA-OAEP-256, RSA-OAEP-384, RSA-OAEP-512 |
+| AES key wrap           | A128KW, A192KW, A256KW                             |
+| AES-GCM key wrap       | A128GCMKW, A192GCMKW, A256GCMKW                    |
+| ECDH-ES + AES key wrap | ECDH-ES+A128KW, ECDH-ES+A192KW, ECDH-ES+A256KW     |
+| ECDH-ES (direct)       | ECDH-ES[^multirecipient]                           |
+| Direct encryption      | dir[^multirecipient]                               |
 
 [^multirecipient]: Not supported in multi-recipient mode
 

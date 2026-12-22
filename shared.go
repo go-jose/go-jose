@@ -89,6 +89,8 @@ const (
 	RSA1_5             = KeyAlgorithm("RSA1_5")             // RSA-PKCS1v1.5
 	RSA_OAEP           = KeyAlgorithm("RSA-OAEP")           // RSA-OAEP-SHA1
 	RSA_OAEP_256       = KeyAlgorithm("RSA-OAEP-256")       // RSA-OAEP-SHA256
+	RSA_OAEP_384       = KeyAlgorithm("RSA-OAEP-384")       // RSA-OAEP-SHA384
+	RSA_OAEP_512       = KeyAlgorithm("RSA-OAEP-512")       // RSA-OAEP-SHA512
 	A128KW             = KeyAlgorithm("A128KW")             // AES key wrap (128)
 	A192KW             = KeyAlgorithm("A192KW")             // AES key wrap (192)
 	A256KW             = KeyAlgorithm("A256KW")             // AES key wrap (256)

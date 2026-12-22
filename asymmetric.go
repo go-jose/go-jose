@@ -26,6 +26,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -73,7 +74,7 @@ type edDecrypterSigner struct {
 func newRSARecipient(keyAlg KeyAlgorithm, publicKey *rsa.PublicKey) (recipientKeyInfo, error) {
 	// Verify that key management algorithm is supported by this encrypter
 	switch keyAlg {
-	case RSA1_5, RSA_OAEP, RSA_OAEP_256:
+	case RSA1_5, RSA_OAEP, RSA_OAEP_256, RSA_OAEP_384, RSA_OAEP_512:
 	default:
 		return recipientKeyInfo{}, ErrUnsupportedAlgorithm
 	}
@@ -192,7 +193,7 @@ func (ctx rsaEncrypterVerifier) encryptKey(cek []byte, alg KeyAlgorithm) (recipi
 }
 
 // Encrypt the given payload. Based on the key encryption algorithm,
-// this will either use RSA-PKCS1v1.5 or RSA-OAEP (with SHA-1 or SHA-256).
+// this will either use RSA-PKCS1v1.5 or RSA-OAEP (with SHA-1, SHA-256, SHA-384 or SHA-512).
 func (ctx rsaEncrypterVerifier) encrypt(cek []byte, alg KeyAlgorithm) ([]byte, error) {
 	switch alg {
 	case RSA1_5:
@@ -201,6 +202,10 @@ func (ctx rsaEncrypterVerifier) encrypt(cek []byte, alg KeyAlgorithm) ([]byte, e
 		return rsa.EncryptOAEP(sha1.New(), randReader, ctx.publicKey, cek, []byte{})
 	case RSA_OAEP_256:
 		return rsa.EncryptOAEP(sha256.New(), randReader, ctx.publicKey, cek, []byte{})
+	case RSA_OAEP_384:
+		return rsa.EncryptOAEP(sha512.New384(), randReader, ctx.publicKey, cek, []byte{})
+	case RSA_OAEP_512:
+		return rsa.EncryptOAEP(sha512.New(), randReader, ctx.publicKey, cek, []byte{})
 	}
 
 	return nil, ErrUnsupportedAlgorithm
@@ -212,7 +217,7 @@ func (ctx rsaDecrypterSigner) decryptKey(headers rawHeader, recipient *recipient
 }
 
 // Decrypt the given payload. Based on the key encryption algorithm,
-// this will either use RSA-PKCS1v1.5 or RSA-OAEP (with SHA-1 or SHA-256).
+// this will either use RSA-PKCS1v1.5 or RSA-OAEP (with SHA-1, SHA-256, SHA-384 or SHA-512).
 func (ctx rsaDecrypterSigner) decrypt(jek []byte, alg KeyAlgorithm, generator keyGenerator) ([]byte, error) {
 	// Note: The random reader on decrypt operations is only used for blinding,
 	// so stubbing is meanlingless (hence the direct use of rand.Reader).
@@ -255,6 +260,12 @@ func (ctx rsaDecrypterSigner) decrypt(jek []byte, alg KeyAlgorithm, generator ke
 	case RSA_OAEP_256:
 		// Use rand.Reader for RSA blinding
 		return rsa.DecryptOAEP(sha256.New(), rand.Reader, ctx.privateKey, jek, []byte{})
+	case RSA_OAEP_384:
+		// Use rand.Reader for RSA blinding
+		return rsa.DecryptOAEP(sha512.New384(), rand.Reader, ctx.privateKey, jek, []byte{})
+	case RSA_OAEP_512:
+		// Use rand.Reader for RSA blinding
+		return rsa.DecryptOAEP(sha512.New(), rand.Reader, ctx.privateKey, jek, []byte{})
 	}
 
 	return nil, ErrUnsupportedAlgorithm

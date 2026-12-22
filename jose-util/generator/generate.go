@@ -89,7 +89,7 @@ func NewSigningKey(alg jose.SignatureAlgorithm, bits int) (crypto.PublicKey, cry
 // NewEncryptionKey generates a keypair for corresponding KeyAlgorithm.
 func NewEncryptionKey(alg jose.KeyAlgorithm, bits int) (crypto.PublicKey, crypto.PrivateKey, error) {
 	switch alg {
-	case jose.RSA1_5, jose.RSA_OAEP, jose.RSA_OAEP_256:
+	case jose.RSA1_5, jose.RSA_OAEP, jose.RSA_OAEP_256, jose.RSA_OAEP_384, jose.RSA_OAEP_512:
 		if bits == 0 {
 			bits = 2048
 		}
