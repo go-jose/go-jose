@@ -368,6 +368,11 @@ func (ctx *genericSigner) Sign(payload []byte) (*JSONWebSignature, error) {
 			}
 			(*signatureInfo.protected)[k] = makeRawMessage(b)
 		}
+		signatureInfo.Protected, err = signatureInfo.protected.sanitized()
+		if err != nil {
+			return nil, err
+		}
+		signatureInfo.Header = signatureInfo.Protected
 		obj.Signatures[i] = signatureInfo
 	}
 
