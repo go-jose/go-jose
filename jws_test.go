@@ -87,32 +87,93 @@ Wq2b2GCGP4wMEZuqCcE72fiue295ovPkNsbEjTQk/ijWza0=
 
 func TestFullSerializeEmptyPayload(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
-	signer, err := NewSigner(SigningKey{Algorithm: HS256, Key: key}, nil)
+	otherKey := []byte("fedcba9876543210fedcba9876543210")
+	single, err := NewSigner(SigningKey{Algorithm: HS256, Key: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	multi, err := NewMultiSigner([]SigningKey{{HS256, key}, {HS256, otherKey}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	obj, err := signer.Sign([]byte{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	algs := []SignatureAlgorithm{HS256}
+	for parser, parse := range map[string]func(string, []SignatureAlgorithm) (*JSONWebSignature, error){
+		"ParseSigned":     ParseSigned,
+		"ParseSignedJSON": ParseSignedJSON,
+	} {
+		roundTrip := func(t *testing.T, obj *JSONWebSignature) *JSONWebSignature {
+			t.Helper()
+			msg := obj.FullSerialize()
+			if !strings.Contains(msg, `"payload":""`) {
+				t.Errorf("FullSerialize() = %s, want it to contain an empty payload", msg)
+			}
+			parsed, err := parse(msg, algs)
+			if err != nil {
+				t.Fatalf("parsing %s: %s", msg, err)
+			}
+			assert.Equal(t, len(parsed.Signatures), len(obj.Signatures))
+			assert.Len(t, parsed.payload, 0)
+			return parsed
+		}
 
-	msg := obj.FullSerialize()
-	if !strings.Contains(msg, `"payload":""`) {
-		t.Errorf("FullSerialize() = %s, want it to contain an empty payload", msg)
-	}
+		for name, msg := range map[string]string{
+			"flattened without signature": `{"payload":"","protected":"eyJhbGciOiJIUzI1NiJ9"}`,
+			"flattened":                   `{"payload":"","protected":"eyJhbGciOiJIUzI1NiJ9","signature":"AA"}`,
+			"general": `{"payload":"","signatures":[
+				{"protected":"eyJhbGciOiJIUzI1NiJ9","signature":"AA"},
+				{"protected":"eyJhbGciOiJIUzI1NiJ9","signature":"AQ"}]}`,
+		} {
+			t.Run(parser+"/"+name, func(t *testing.T) {
+				obj, err := parse(msg, algs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				roundTrip(t, obj)
+			})
+		}
 
-	parsed, err := ParseSigned(msg, []SignatureAlgorithm{HS256})
-	if err != nil {
-		t.Fatalf("parsing %s: %s", msg, err)
-	}
+		for name, payload := range map[string][]byte{"empty": {}, "nil": nil} {
+			t.Run(parser+"/single/"+name, func(t *testing.T) {
+				obj, err := single.Sign(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					obj = roundTrip(t, obj)
+					got, err := obj.Verify(key)
+					assert.NoError(t, err)
+					assert.Len(t, got, 0)
+				}
+			})
+			t.Run(parser+"/multi/"+name, func(t *testing.T) {
+				obj, err := multi.Sign(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					obj = roundTrip(t, obj)
+					for i, k := range [][]byte{key, otherKey} {
+						idx, _, got, err := obj.VerifyMulti(k)
+						assert.NoError(t, err)
+						assert.Equal(t, idx, i)
+						assert.Len(t, got, 0)
+					}
+				}
+			})
+		}
 
-	payload, err := parsed.Verify(key)
-	if err != nil {
-		t.Fatalf("verifying %s: %s", msg, err)
-	}
-	if len(payload) != 0 {
-		t.Errorf("Verify() = %x, want empty payload", payload)
+		for name, msg := range map[string]string{
+			"missing": `{"protected":"eyJhbGciOiJIUzI1NiJ9"}`,
+			"null":    `{"payload":null,"protected":"eyJhbGciOiJIUzI1NiJ9"}`,
+		} {
+			t.Run(parser+"/"+name, func(t *testing.T) {
+				const want = "go-jose/go-jose: missing payload in JWS message"
+				if _, err := parse(msg, algs); err == nil || err.Error() != want {
+					t.Errorf("parsing %s: got %v, want %s", msg, err, want)
+				}
+			})
+		}
 	}
 }
 
