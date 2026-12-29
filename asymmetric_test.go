@@ -17,6 +17,7 @@
 package jose
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -24,6 +25,7 @@ import (
 	"crypto/sha512"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -100,6 +102,60 @@ func TestInvalidAlgorithmsRSA(t *testing.T) {
 	_, err = dec.signPayload([]byte{}, "XYZ")
 	if err != ErrUnsupportedAlgorithm {
 		t.Error("should return error on invalid algorithm")
+	}
+}
+
+// TestRSAPSSSaltLength checks that PS256, PS384 and PS512 signatures verify
+// only if the salt is as long as the hash output, as RFC 7518 section 3.5
+// requires. The round-trip tests cannot catch this, because go-jose's own
+// signer always writes a salt of that length.
+func TestRSAPSSSaltLength(t *testing.T) {
+	enc := new(rsaEncrypterVerifier)
+	enc.publicKey = &rsaTestKey.PublicKey
+	payload := []byte("This is a test")
+
+	for _, tc := range []struct {
+		alg  SignatureAlgorithm
+		hash crypto.Hash
+	}{
+		{PS256, crypto.SHA256},
+		{PS384, crypto.SHA384},
+		{PS512, crypto.SHA512},
+	} {
+		hasher := tc.hash.New()
+		_, _ = hasher.Write(payload)
+		hashed := hasher.Sum(nil)
+
+		saltLengths := []int{
+			1,
+			tc.hash.Size() - 1,
+			tc.hash.Size(),
+			tc.hash.Size() + 1,
+			rsa.PSSSaltLengthAuto, // when signing: the longest salt that fits the key
+		}
+		for _, saltLength := range saltLengths {
+			name := fmt.Sprintf("%s/salt=%d", tc.alg, saltLength)
+			if saltLength == rsa.PSSSaltLengthAuto {
+				name = string(tc.alg) + "/salt=max"
+			}
+			t.Run(name, func(t *testing.T) {
+				sig, err := rsa.SignPSS(rand.Reader, rsaTestKey, tc.hash, hashed, &rsa.PSSOptions{
+					SaltLength: saltLength,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				err = enc.verifyPayload(payload, sig, tc.alg)
+				if saltLength == tc.hash.Size() {
+					if err != nil {
+						t.Errorf("signature with a hash-length salt should verify: %v", err)
+					}
+				} else if err == nil {
+					t.Error("signature with a salt that is not hash-length should not verify")
+				}
+			})
+		}
 	}
 }
 
