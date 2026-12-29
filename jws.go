@@ -479,7 +479,8 @@ func (obj JSONWebSignature) DetachedCompactSerialize() (string, error) {
 // It returns "" if obj cannot be serialized.
 func (obj JSONWebSignature) FullSerialize() string {
 	raw := rawJSONWebSignature{
-		Payload: newBuffer(obj.payload),
+		// The payload member is required even when obj.payload is nil.
+		Payload: &byteBuffer{data: obj.payload},
 	}
 
 	if len(obj.Signatures) == 0 {
