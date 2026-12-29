@@ -198,3 +198,45 @@ func TestVectorPBES2_HS256A_128KW(t *testing.T) {
 		t.Error("Encrypted key did not match")
 	}
 }
+
+func TestPBES2SaltPerEncrypt(t *testing.T) {
+	password := []byte("test password for PBES2")
+	newEncrypter := func(t *testing.T, salt []byte) Encrypter {
+		t.Helper()
+		enc, err := NewEncrypter(A128GCM, Recipient{
+			Algorithm: PBES2_HS256_A128KW, Key: password,
+			PBES2Count: 1000, PBES2Salt: salt,
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return enc
+	}
+	getSalt := func(t *testing.T, enc Encrypter) []byte {
+		t.Helper()
+		obj, err := enc.Encrypt([]byte("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p2s, err := obj.protected.getP2S()
+		if err != nil || p2s == nil {
+			t.Fatalf("get p2s: %v", err)
+		}
+		return p2s.bytes()
+	}
+
+	t.Run("generated", func(t *testing.T) {
+		enc := newEncrypter(t, nil)
+		if bytes.Equal(getSalt(t, enc), getSalt(t, enc)) {
+			t.Error("PBES2 salt reused across encryptions")
+		}
+	})
+
+	t.Run("explicit", func(t *testing.T) {
+		explicitSalt := []byte("fixed-test-salt-123")
+		enc := newEncrypter(t, explicitSalt)
+		if !bytes.Equal(getSalt(t, enc), explicitSalt) || !bytes.Equal(getSalt(t, enc), explicitSalt) {
+			t.Error("explicit PBES2 salt changed")
+		}
+	})
+}
