@@ -242,7 +242,7 @@ func ExampleParseJSONWebKeySet_strict() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println("keys:", len(set.Keys))
+	fmt.Println("keys:", len(set.Keys()))
 
 	_, err = parseStrict([]byte(`{"keys":[` + ecKey + `,{"kty":"FUTURE"}]}`))
 	fmt.Println("unsupported key:", errors.Is(err, ErrUnsupportedKeyType))

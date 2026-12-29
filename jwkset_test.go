@@ -26,6 +26,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
@@ -68,7 +69,7 @@ func TestParseJSONWebKeySetMixed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	keys := set.Keys
+	keys := set.Keys()
 	if len(keys) != 2 || keys[0].KeyID != "ec1" || keys[1].KeyID != "akp1" {
 		t.Fatalf("unexpected keys: %+v", keys)
 	}
@@ -158,8 +159,8 @@ func TestParseJSONWebKeySetSkipsKeys(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(set.Keys) != 1 || set.Keys[0].KeyID != "ec1" {
-					t.Errorf("expected only the EC key, got %+v", set.Keys)
+				if len(set.Keys()) != 1 || set.Keys()[0].KeyID != "ec1" {
+					t.Errorf("expected only the EC key, got %+v", set.Keys())
 				}
 			})
 		}
@@ -194,8 +195,8 @@ func TestParseJSONWebKeySetKeepsKeysWithUnknownAlg(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(set.Keys) != 1 || set.Keys[0].Algorithm != key.Algorithm {
-				t.Errorf("expected the key with alg %q, got %+v", key.Algorithm, set.Keys)
+			if len(set.Keys()) != 1 || set.Keys()[0].Algorithm != key.Algorithm {
+				t.Errorf("expected the key with alg %q, got %+v", key.Algorithm, set.Keys())
 			}
 		})
 	}
@@ -230,6 +231,8 @@ func TestParseJSONWebKeySetErrors(t *testing.T) {
 		{"oct key", `{"keys":[{"kty":"oct","k":"AAAA"}]}`},
 		{"private key with an unknown alg", `{"keys":[{"kty":"OKP","crv":"Ed25519","alg":"` + unknownValue("alg") + `","x":"AQ","d":"AQ"}]}`},
 		{"AKP private key", `{"keys":[{"kty":"AKP","alg":"ML-DSA-44","pub":"AQ","priv":"AQ"}]}`},
+		{"duplicate kid", `{"keys":[` + ed25519JWK("a") + `,` + ed25519JWK("a") + `]}`},
+		{"duplicate kid, other keys between", `{"keys":[` + ed25519JWK("a") + `,` + skipped + `,` + ed25519JWK("b") + `,` + ed25519JWK("a") + `]}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,14 +247,42 @@ func TestParseJSONWebKeySetErrors(t *testing.T) {
 	}
 }
 
+func ed25519JWK(kid string) string {
+	return `{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","kid":"` + kid + `"}`
+}
+
+func TestParseJSONWebKeySetKid(t *testing.T) {
+	skippedWithKid := `{"kty":"` + unknownValue("kty") + `","kid":"a"}`
+	tests := []struct {
+		name string
+		keys string
+		want int
+	}{
+		{"distinct kids", ed25519JWK("a") + `,` + ed25519JWK("b"), 2},
+		{"no kid", ed25519JWK("") + `,` + ed25519JWK(""), 2},
+		{"skipped key with the same kid", skippedWithKid + `,` + ed25519JWK("a"), 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			set, err := ParseJSONWebKeySet([]byte(`{"keys":[`+tc.keys+`]}`), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(set.Keys()); got != tc.want {
+				t.Errorf("got %d keys, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseJSONWebKeySetEmpty(t *testing.T) {
 	for _, data := range []string{`{"keys":[]}`, `{"keys":[],"other":1}`} {
 		set, err := ParseJSONWebKeySet([]byte(data), nil)
 		if err != nil {
 			t.Fatalf("%s: %v", data, err)
 		}
-		if len(set.Keys) != 0 {
-			t.Errorf("%s: got %d keys", data, len(set.Keys))
+		if len(set.Keys()) != 0 {
+			t.Errorf("%s: got %d keys", data, len(set.Keys()))
 		}
 	}
 }
@@ -262,8 +293,8 @@ func TestParseJSONWebKeySetNullPrivateMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.Keys) != 1 {
-		t.Errorf("got %d keys, want 1", len(set.Keys))
+	if len(set.Keys()) != 1 {
+		t.Errorf("got %d keys, want 1", len(set.Keys()))
 	}
 }
 
@@ -272,8 +303,8 @@ func TestParseJSONWebKeySetAllSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.Keys) != 0 {
-		t.Errorf("got %d keys, want 0", len(set.Keys))
+	if len(set.Keys()) != 0 {
+		t.Errorf("got %d keys, want 0", len(set.Keys()))
 	}
 }
 
@@ -288,8 +319,8 @@ func TestVerifyWithParsedSetContainingAKP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.Keys) != 2 {
-		t.Fatalf("got %d keys, want 2", len(set.Keys))
+	if len(set.Keys()) != 2 {
+		t.Fatalf("got %d keys, want 2", len(set.Keys()))
 	}
 
 	signer, err := NewSigner(SigningKey{Algorithm: ES256, Key: JSONWebKey{Key: ec, KeyID: "ec1"}}, nil)
@@ -327,7 +358,7 @@ func TestParseJSONWebKeySetNilAndEmptyOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(withNil.Keys) != 1 || !reflect.DeepEqual(withNil, withEmpty) {
+	if len(withNil.Keys()) != 1 || !reflect.DeepEqual(withNil, withEmpty) {
 		t.Errorf("got %+v with nil options and %+v with empty options", withNil, withEmpty)
 	}
 }
@@ -358,14 +389,49 @@ func TestNewJSONWebKeySetCopiesKeys(t *testing.T) {
 	in := []JSONWebKey{{KeyID: "a"}}
 	set := NewJSONWebKeySet(in...)
 	in[0].KeyID = "changed"
-	if got := set.Keys[0].KeyID; got != "a" {
+	if got := set.Keys()[0].KeyID; got != "a" {
 		t.Errorf("set shares the caller's slice: %q", got)
 	}
 }
 
+func TestMarshalJSONWebKeySetRefusesNonPublicKeys(t *testing.T) {
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := JSONWebKey{Key: &ec.PublicKey, KeyID: "pub"}
+
+	for name, key := range map[string]JSONWebKey{
+		"private EC key": {Key: ec, KeyID: "priv"},
+		"symmetric key":  {Key: []byte("0123456789abcdef"), KeyID: "sym"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := MarshalJSONWebKeySet(NewJSONWebKeySet(pub, key))
+			if err == nil {
+				t.Fatalf("expected an error, got %s", out)
+			}
+			if out != nil {
+				t.Errorf("expected no output on error, got %s", out)
+			}
+		})
+	}
+
+	// The output of a public set is accepted by ParseJSONWebKeySet.
+	out, err := MarshalJSONWebKeySet(NewJSONWebKeySet(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := ParseJSONWebKeySet(out, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := set.Keys(); len(got) != 1 || got[0].KeyID != "pub" {
+		t.Errorf("unexpected keys after a round trip: %+v", got)
+	}
+}
+
 func TestNewJSONWebKeySetEmptyRoundTrip(t *testing.T) {
-	// encoding/json (v1) writes a nil slice as null, which is not a valid set.
-	out, err := jsonv1.Marshal(NewJSONWebKeySet())
+	out, err := MarshalJSONWebKeySet(NewJSONWebKeySet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,5 +440,73 @@ func TestNewJSONWebKeySetEmptyRoundTrip(t *testing.T) {
 	}
 	if _, err := ParseJSONWebKeySet(out, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// jsonPackages are the two JSON implementations a caller may use. Most code
+// still uses encoding/json (v1), so the failures must hold for both.
+var jsonPackages = []struct {
+	name      string
+	marshal   func(any) ([]byte, error)
+	unmarshal func([]byte, any) error
+}{
+	{"v1", jsonv1.Marshal, jsonv1.Unmarshal},
+	{"v2", func(v any) ([]byte, error) { return json.Marshal(v) }, func(b []byte, v any) error { return json.Unmarshal(b, v) }},
+}
+
+func TestJSONWebKeySetEmbeddedJSONFails(t *testing.T) {
+	// A type that embeds a JWK Set gets its JSON methods promoted. Without them
+	// the set would be silently lost; see go-jose/go-jose#136.
+	type byValue struct {
+		JSONWebKeySet
+		Sequence uint64 `json:"sequence,omitempty"`
+	}
+	type byPointer struct {
+		*JSONWebKeySet
+		Sequence uint64 `json:"sequence,omitempty"`
+	}
+	data := []byte(`{"keys":[],"sequence":7}`)
+	set := NewJSONWebKeySet()
+
+	for _, pkg := range jsonPackages {
+		t.Run(pkg.name, func(t *testing.T) {
+			for name, target := range map[string]any{
+				"embedded by value":       &byValue{},
+				"embedded by pointer":     &byPointer{JSONWebKeySet: &JSONWebKeySet{}},
+				"embedded as nil pointer": &byPointer{},
+			} {
+				if err := pkg.unmarshal(data, target); !errors.Is(err, ErrJWKSJSONUnsupported) {
+					t.Errorf("Unmarshal, %s: got %v, want ErrJWKSJSONUnsupported", name, err)
+				}
+			}
+			for name, value := range map[string]any{
+				"embedded by value":              byValue{JSONWebKeySet: *set, Sequence: 7},
+				"pointer to embedded by value":   &byValue{JSONWebKeySet: *set, Sequence: 7},
+				"embedded by pointer":            byPointer{JSONWebKeySet: set, Sequence: 7},
+				"pointer to embedded by pointer": &byPointer{JSONWebKeySet: set, Sequence: 7},
+			} {
+				out, err := pkg.marshal(value)
+				if !errors.Is(err, ErrJWKSJSONUnsupported) {
+					t.Errorf("Marshal, %s: got %q, %v; want ErrJWKSJSONUnsupported", name, out, err)
+				}
+			}
+		})
+	}
+}
+
+func TestJSONWebKeySetDirectJSONFails(t *testing.T) {
+	for _, pkg := range jsonPackages {
+		t.Run(pkg.name, func(t *testing.T) {
+			var set JSONWebKeySet
+			if err := pkg.unmarshal([]byte(`{"keys":[]}`), &set); !errors.Is(err, ErrJWKSJSONUnsupported) {
+				t.Errorf("Unmarshal: got %v, want ErrJWKSJSONUnsupported", err)
+			}
+			if _, err := pkg.marshal(set); !errors.Is(err, ErrJWKSJSONUnsupported) {
+				t.Errorf("Marshal of value: got %v, want ErrJWKSJSONUnsupported", err)
+			}
+			if _, err := pkg.marshal(&set); !errors.Is(err, ErrJWKSJSONUnsupported) {
+				t.Errorf("Marshal of pointer: got %v, want ErrJWKSJSONUnsupported", err)
+			}
+		})
 	}
 }

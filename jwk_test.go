@@ -343,15 +343,6 @@ func TestUnmarshalPrivateJWKAllowed(t *testing.T) {
 	if _, ok := jwk.Key.(*rsa.PrivateKey); !ok {
 		t.Errorf("expected *rsa.PrivateKey, got %T", jwk.Key)
 	}
-
-	var jwks JSONWebKeySet
-	require.NoError(t, json.Unmarshal([]byte(`{"keys":[`+string(raw)+`]}`), &jwks))
-	if len(jwks.Keys) != 1 {
-		t.Fatalf("expected 1 key, got %d", len(jwks.Keys))
-	}
-	if _, ok := jwks.Keys[0].Key.(*rsa.PrivateKey); !ok {
-		t.Errorf("expected *rsa.PrivateKey, got %T", jwks.Keys[0].Key)
-	}
 }
 
 func TestRoundtripEcPublic(t *testing.T) {
@@ -1234,22 +1225,19 @@ func TestThumbprint(t *testing.T) {
 }
 
 func TestMarshalUnmarshalJWKSet(t *testing.T) {
-	jwk1 := JSONWebKey{Key: rsaTestKey, KeyID: "ABCDEFG", Algorithm: "foo"}
-	jwk2 := JSONWebKey{Key: rsaTestKey, KeyID: "GFEDCBA", Algorithm: "foo"}
-	var set JSONWebKeySet
-	set.Keys = append(set.Keys, jwk1)
-	set.Keys = append(set.Keys, jwk2)
+	jwk1 := JSONWebKey{Key: &rsaTestKey.PublicKey, KeyID: "ABCDEFG", Algorithm: "foo"}
+	jwk2 := JSONWebKey{Key: &rsaTestKey.PublicKey, KeyID: "GFEDCBA", Algorithm: "foo"}
+	set := NewJSONWebKeySet(jwk1, jwk2)
 
-	jsonbar, err := json.Marshal(&set)
+	jsonbar, err := MarshalJSONWebKeySet(set)
 	if err != nil {
 		t.Error("problem marshalling set", err)
 	}
-	var set2 JSONWebKeySet
-	err = json.Unmarshal(jsonbar, &set2)
+	set2, err := ParseJSONWebKeySet(jsonbar, nil)
 	if err != nil {
 		t.Fatal("problem unmarshalling set", err)
 	}
-	jsonbar2, err := json.Marshal(&set2)
+	jsonbar2, err := MarshalJSONWebKeySet(set2)
 	if err != nil {
 		t.Fatal("problem marshalling set", err)
 	}
@@ -1261,9 +1249,7 @@ func TestMarshalUnmarshalJWKSet(t *testing.T) {
 func TestJWKSetKey(t *testing.T) {
 	jwk1 := JSONWebKey{Key: rsaTestKey, KeyID: "ABCDEFG", Algorithm: "foo"}
 	jwk2 := JSONWebKey{Key: rsaTestKey, KeyID: "GFEDCBA", Algorithm: "foo"}
-	var set JSONWebKeySet
-	set.Keys = append(set.Keys, jwk1)
-	set.Keys = append(set.Keys, jwk2)
+	set := NewJSONWebKeySet(jwk1, jwk2)
 	k := set.Key("ABCDEFG")
 	if len(k) != 1 {
 		t.Errorf("method should return slice with one key not %d", len(k))
@@ -1325,8 +1311,8 @@ func TestUnsupportedCurveWithX5c(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(set.Keys) != 1 || set.Keys[0].KeyID != "p256" {
-				t.Errorf("expected only the P-256 key, got %+v", set.Keys)
+			if len(set.Keys()) != 1 || set.Keys()[0].KeyID != "p256" {
+				t.Errorf("expected only the P-256 key, got %+v", set.Keys())
 			}
 		})
 	}
