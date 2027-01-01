@@ -670,6 +670,44 @@ func TestSignerOptions(t *testing.T) {
 	}
 }
 
+func TestSignerPopulatesSignatureHeaders(t *testing.T) {
+	const kid = "signing-key"
+	key := JSONWebKey{Key: rsaTestKey, KeyID: kid}
+	signer, err := NewSigner(SigningKey{Algorithm: RS256, Key: key}, (&SignerOptions{
+		NonceSource: staticNonceSource("test-nonce"),
+	}).WithType("JWT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	obj, err := signer.Sign([]byte("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := Header{
+		KeyID:     kid,
+		Algorithm: string(RS256),
+		Nonce:     "test-nonce",
+		Other:     map[HeaderKey]jsontext.Value{HeaderType: jsontext.Value(`"JWT"`)},
+	}
+	sig := obj.Signatures[0]
+	if !reflect.DeepEqual(sig.Protected, want) {
+		t.Errorf("Protected = %#v, want %#v", sig.Protected, want)
+	}
+	if !reflect.DeepEqual(sig.Header, want) {
+		t.Errorf("Header = %#v, want %#v", sig.Header, want)
+	}
+	if !reflect.DeepEqual(sig.Unprotected, Header{}) {
+		t.Errorf("Unprotected = %#v, want an empty header", sig.Unprotected)
+	}
+
+	jwks := &JSONWebKeySet{Keys: []JSONWebKey{key.Public()}}
+	if _, err := obj.Verify(jwks); err != nil {
+		t.Errorf("Verify() without serializing and reparsing: %v", err)
+	}
+}
+
 // Test that extra headers are generated and parsed in a round trip.
 func TestSignerExtraHeaderInclusion(t *testing.T) {
 	var payload = []byte("Lorem ipsum dolor sit amet")
