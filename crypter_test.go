@@ -24,6 +24,9 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -474,6 +477,127 @@ func TestMultiRecipientJWE(t *testing.T) {
 
 	if !bytes.Equal(input, output) {
 		t.Fatal("Decrypted output does not match input", output, input)
+	}
+}
+
+// TestDecryptMultiJWKS checks that DecryptMulti with a JWK Set picks the key
+// based on each recipient's "kid" header, which NewMultiEncrypter puts in the
+// per-recipient header.
+func TestDecryptMultiJWKS(t *testing.T) {
+	sharedKey := []byte{
+		0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+		0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+	}
+
+	enc, err := NewMultiEncrypter(A128GCM, []Recipient{
+		{Algorithm: RSA_OAEP, Key: &rsaTestKey.PublicKey, KeyID: "foo"},
+		{Algorithm: A256GCMKW, Key: sharedKey, KeyID: "bar"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	input := []byte("Lorem ipsum dolor sit amet")
+	obj, err := enc.Encrypt(input)
+	if err != nil {
+		t.Fatal("error in encrypt: ", err)
+	}
+
+	parsed, err := ParseEncryptedJSON(obj.FullSerialize(), []KeyAlgorithm{RSA_OAEP, A256GCMKW}, []ContentEncryption{A128GCM})
+	if err != nil {
+		t.Fatal("error in parse: ", err)
+	}
+
+	jwks := &JSONWebKeySet{Keys: []JSONWebKey{
+		{KeyID: "bar", Key: sharedKey},
+	}}
+
+	i, header, output, err := parsed.DecryptMulti(jwks)
+	if err != nil {
+		t.Fatal("error on decrypt with JWK Set: ", err)
+	}
+	if i != 1 {
+		t.Errorf("recipient index = %d, want 1", i)
+	}
+	if header.KeyID != "bar" {
+		t.Errorf("kid = %q, want \"bar\"", header.KeyID)
+	}
+	if !bytes.Equal(input, output) {
+		t.Error("Decrypted output does not match input: ", output, input)
+	}
+
+	// The JWK Set contains a usable key, but under a kid that matches no recipient.
+	jwks = &JSONWebKeySet{Keys: []JSONWebKey{
+		{KeyID: "other", Key: sharedKey},
+	}}
+	_, _, _, err = parsed.DecryptMulti(jwks)
+	if !errors.Is(err, ErrJWKSKidNotFound) {
+		t.Errorf("DecryptMulti with no matching kid: got %v, want ErrJWKSKidNotFound", err)
+	}
+}
+
+// TestDecryptFlattenedJWKS checks that Decrypt with a JWK Set finds the key
+// when the "kid" is in the per-recipient "header" of a flattened JWE JSON
+// Serialization.
+func TestDecryptFlattenedJWKS(t *testing.T) {
+	enc, err := NewMultiEncrypter(A128GCM, []Recipient{
+		{Algorithm: RSA_OAEP, Key: &rsaTestKey.PublicKey, KeyID: "foo"},
+		{Algorithm: ECDH_ES_A128KW, Key: &ecTestKey256.PublicKey, KeyID: "bar"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	input := []byte("Lorem ipsum dolor sit amet")
+	obj, err := enc.Encrypt(input)
+	if err != nil {
+		t.Fatal("error in encrypt: ", err)
+	}
+
+	// Turn the second recipient into a flattened JWE JSON Serialization
+	// (RFC 7516, Section 7.2.2). The protected header is unchanged, so the
+	// ciphertext still authenticates.
+	var general struct {
+		Protected  string `json:"protected"`
+		Recipients []struct {
+			Header       jsontext.Value `json:"header"`
+			EncryptedKey string         `json:"encrypted_key"`
+		} `json:"recipients"`
+		IV         string `json:"iv"`
+		Ciphertext string `json:"ciphertext"`
+		Tag        string `json:"tag"`
+	}
+	if err := json.Unmarshal([]byte(obj.FullSerialize()), &general); err != nil {
+		t.Fatal(err)
+	}
+	flattenedJSON, err := json.Marshal(map[string]any{
+		"protected":     general.Protected,
+		"header":        general.Recipients[1].Header,
+		"encrypted_key": general.Recipients[1].EncryptedKey,
+		"iv":            general.IV,
+		"ciphertext":    general.Ciphertext,
+		"tag":           general.Tag,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flattened := string(flattenedJSON)
+
+	parsed, err := ParseEncryptedJSON(flattened, []KeyAlgorithm{ECDH_ES_A128KW}, []ContentEncryption{A128GCM})
+	if err != nil {
+		t.Fatal("error in parse: ", err)
+	}
+
+	jwks := &JSONWebKeySet{Keys: []JSONWebKey{
+		{KeyID: "bar", Key: ecTestKey256},
+	}}
+
+	output, err := parsed.Decrypt(jwks)
+	if err != nil {
+		t.Fatal("error on decrypt with JWK Set: ", err)
+	}
+	if !bytes.Equal(input, output) {
+		t.Error("Decrypted output does not match input: ", output, input)
 	}
 }
 

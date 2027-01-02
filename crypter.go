@@ -465,13 +465,21 @@ func (obj JSONWebEncryption) Decrypt(decryptionKey any) ([]byte, error) {
 	if len(obj.recipients) > 1 {
 		return nil, errors.New("go-jose/go-jose: too many recipients in payload; expecting only one")
 	}
+	if len(obj.recipients) == 0 {
+		return nil, errors.New("go-jose/go-jose: no recipients")
+	}
 
 	err := headers.checkNoCritical()
 	if err != nil {
 		return nil, err
 	}
 
-	key, err := tryJWKS(decryptionKey, obj.Header)
+	recipient := obj.recipients[0]
+	recipientHeaders := obj.mergedHeaders(&recipient)
+
+	// If the decryption key is a JWK Set, pick a key based on the recipient's
+	// "kid" header, which may be in its per-recipient unprotected header.
+	key, err := tryJWKS(decryptionKey, Header{KeyID: recipientHeaders.getString(headerKeyID)})
 	if err != nil {
 		return nil, err
 	}
@@ -501,9 +509,6 @@ func (obj JSONWebEncryption) Decrypt(decryptionKey any) ([]byte, error) {
 	}
 
 	var plaintext []byte
-	recipient := obj.recipients[0]
-	recipientHeaders := obj.mergedHeaders(&recipient)
-
 	cek, err := decrypter.decryptKey(recipientHeaders, &recipient, generator)
 	if err != nil {
 		return nil, ErrCryptoFailure
@@ -551,13 +556,19 @@ func (obj JSONWebEncryption) DecryptMulti(decryptionKey any) (int, Header, []byt
 		return -1, Header{}, nil, err
 	}
 
-	key, err := tryJWKS(decryptionKey, obj.Header)
-	if err != nil {
-		return -1, Header{}, nil, err
-	}
-	decrypter, err := newDecrypter(key)
-	if err != nil {
-		return -1, Header{}, nil, err
+	// With a JWK Set, a key is picked per recipient below, based on that
+	// recipient's "kid" header. Otherwise the same key is tried for every
+	// recipient.
+	var decrypter keyDecrypter
+	isJWKS := false
+	switch decryptionKey.(type) {
+	case JSONWebKeySet, *JSONWebKeySet:
+		isJWKS = true
+	default:
+		decrypter, err = newDecrypter(decryptionKey)
+		if err != nil {
+			return -1, Header{}, nil, err
+		}
 	}
 
 	encryption := globalHeaders.getEncryption()
@@ -584,6 +595,7 @@ func (obj JSONWebEncryption) DecryptMulti(decryptionKey any) (int, Header, []byt
 	index := -1
 	var plaintext []byte
 	var headers rawHeader
+	kidFound := false
 
 	if len(obj.recipients) == 0 {
 		return -1, Header{}, nil, errors.New("go-jose/go-jose: no recipients")
@@ -593,8 +605,24 @@ func (obj JSONWebEncryption) DecryptMulti(decryptionKey any) (int, Header, []byt
 	for i, recipient := range obj.recipients {
 		recipientHeaders := obj.mergedHeaders(&recipient)
 
+		recipientDecrypter := decrypter
+		if isJWKS {
+			// Pick a key based on this recipient's "kid" header. If no
+			// match, skip this recipient.
+			var key any
+			key, err = tryJWKS(decryptionKey, Header{KeyID: recipientHeaders.getString(headerKeyID)})
+			if err != nil {
+				continue
+			}
+			kidFound = true
+			recipientDecrypter, err = newDecrypter(key)
+			if err != nil {
+				continue
+			}
+		}
+
 		var cek []byte
-		cek, err = decrypter.decryptKey(recipientHeaders, &recipient, generator)
+		cek, err = recipientDecrypter.decryptKey(recipientHeaders, &recipient, generator)
 		if err != nil {
 			continue
 		}
@@ -614,6 +642,9 @@ func (obj JSONWebEncryption) DecryptMulti(decryptionKey any) (int, Header, []byt
 		break
 	}
 
+	if isJWKS && !kidFound {
+		return -1, Header{}, nil, ErrJWKSKidNotFound
+	}
 	if err != nil {
 		return -1, Header{}, nil, ErrCryptoFailure
 	}
